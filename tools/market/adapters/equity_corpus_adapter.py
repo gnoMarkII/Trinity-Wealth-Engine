@@ -12,13 +12,13 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from application.equity.notebooklm_export_ports import (
     EquityCorpusReaderPort,
     EquityCorpusSnapshot,
 )
-from schemas.analysis_fields import fields_of_detail
+from schemas.analysis_fields import Fields, fields_of_detail
 from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
 from tools.market.notebooklm_history import analysis_fingerprint
 from tools.market.terminal_v2.application.cache import serialize_cache_object
@@ -32,6 +32,252 @@ def _utc_now_iso() -> str:
 
 
 _serialize_cache_object = serialize_cache_object
+
+
+def _derive_from_options(clean_ticker: str, analysis: Fields, options_chain: Any, max_pain: Any) -> Tuple[Any, Any]:
+    """Max pain and put/call ratios from the contracts, when no cache holds them."""
+    put_call_ratios = None
+    if options_chain and (max_pain is None or put_call_ratios is None):
+        try:
+            from tools.market.terminal_v2.domain.calculations import (
+                calculate_max_pain,
+                calculate_put_call_ratios,
+            )
+            from tools.market.terminal_v2.domain.models import OptionContract
+
+            raw_contracts = options_chain.get("contracts") if isinstance(options_chain, dict) else None
+            if isinstance(raw_contracts, list) and raw_contracts:
+                contracts: List[OptionContract] = []
+                for rc in raw_contracts:
+                    if isinstance(rc, OptionContract):
+                        contracts.append(rc)
+                    elif (
+                        isinstance(rc, dict)
+                        and rc.get("expiry")
+                        and rc.get("strike") is not None
+                        and rc.get("side")
+                    ):
+                        contracts.append(
+                            OptionContract(
+                                occ_symbol=str(rc.get("occ_symbol") or ""),
+                                underlying=str(rc.get("underlying") or clean_ticker),
+                                expiry=str(rc.get("expiry")),
+                                strike=float(rc.get("strike")),
+                                side=str(rc.get("side")),
+                                open_interest=int(rc.get("open_interest") or 0),
+                                volume=int(rc.get("volume") or 0),
+                                bid=rc.get("bid"),
+                                ask=rc.get("ask"),
+                                last_price=rc.get("last_price"),
+                                implied_volatility=rc.get("implied_volatility"),
+                                delta=rc.get("delta"),
+                                gamma=rc.get("gamma"),
+                                vega=rc.get("vega"),
+                                theta=rc.get("theta"),
+                                rho=rc.get("rho"),
+                                multiplier=int(rc.get("multiplier") or 100),
+                                is_standard=bool(rc.get("is_standard", True)),
+                            )
+                        )
+                if contracts:
+                    standard_contracts = [c for c in contracts if getattr(c, "is_standard", True)]
+                    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+                    active_contracts = [
+                        c for c in standard_contracts
+                        if str(getattr(c, "expiry", "") or "") >= today_iso
+                    ] or standard_contracts
+                    oi_contracts = [
+                        c for c in active_contracts
+                        if int(getattr(c, "open_interest", 0) or 0) > 0
+                    ] or active_contracts
+                    expiries = sorted({c.expiry for c in oi_contracts if c.expiry})
+                else:
+                    oi_contracts = []
+                    expiries = []
+                if oi_contracts and expiries:
+                    nearest_expiry = expiries[0]
+                    spot_px = options_chain.get("underlying_price")
+                    if spot_px is None:
+                        spot_px = analysis.get("raw_analysis_price")
+                    spot_float = float(spot_px) if spot_px is not None else None
+                    if max_pain is None:
+                        max_pain = _serialize_cache_object(
+                            calculate_max_pain(
+                                oi_contracts,
+                                clean_ticker,
+                                nearest_expiry,
+                                spot_price=spot_float,
+                            )
+                        )
+                        if isinstance(max_pain, dict) and len(expiries) > 1:
+                            max_pain["by_expiry"] = [
+                                _serialize_cache_object(
+                                    calculate_max_pain(
+                                        oi_contracts,
+                                        clean_ticker,
+                                        exp,
+                                        spot_price=spot_float,
+                                    )
+                                )
+                                for exp in expiries
+                            ]
+                    if put_call_ratios is None:
+                        put_call_ratios = _serialize_cache_object(
+                            calculate_put_call_ratios(oi_contracts, clean_ticker, nearest_expiry)
+                        )
+                        if isinstance(put_call_ratios, dict) and len(expiries) > 1:
+                            put_call_ratios["by_expiry"] = [
+                                _serialize_cache_object(
+                                    calculate_put_call_ratios(oi_contracts, clean_ticker, exp)
+                                )
+                                for exp in expiries
+                            ]
+        except Exception as exc:
+            logger.debug("[EquityCorpusAdapter] Options derivation failed for %s: %s", clean_ticker, exc)
+    return max_pain, put_call_ratios
+
+
+def _fill_consensus(analyst_context: Any, consensus: Optional[Dict[str, Any]]) -> Any:
+    """Merge/backfill NASQ consensus fields from analyst_context when cache lacks target prices."""
+    if isinstance(analyst_context, dict):
+        if not isinstance(consensus, dict) or not consensus:
+            consensus = {
+                "target_mean": analyst_context.get("target_mean"),
+                "target_low": analyst_context.get("target_low"),
+                "target_high": analyst_context.get("target_high"),
+                "num_analysts": analyst_context.get("num_analysts"),
+                "source_as_of": analyst_context.get("source_as_of"),
+            }
+        else:
+            consensus = dict(consensus)
+            for cons_k in ("target_mean", "target_low", "target_high", "num_analysts", "source_as_of"):
+                if consensus.get(cons_k) is None and analyst_context.get(cons_k) is not None:
+                    consensus[cons_k] = analyst_context.get(cons_k)
+    return consensus
+
+
+def _valuation_targets(
+    latest_analysis: Any, analysis: Fields, consensus: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Extract valuation_targets cleanly when latest_analysis provides reverse/forward targets."""
+    valuation_targets: Optional[Dict[str, Any]] = None
+    if isinstance(latest_analysis, dict):
+        rev_dcf = analysis.section("reverse_dcf_result")
+        fwd_dcf = analysis.section("dcf_result")
+        fwd_base = fwd_dcf.get("scenarios", {}).get("base") or {}
+        if rev_dcf or fwd_dcf or consensus:
+            cons_mean = (
+                (consensus.get("target_mean") or consensus.get("target_price"))
+                if isinstance(consensus, dict)
+                else None
+            )
+            valuation_targets = {
+                "mos_entry_price_today": rev_dcf.get("mos_entry_price_today"),
+                "intrinsic_value_today": rev_dcf.get("intrinsic_value_today"),
+                "target_price_12m": rev_dcf.get("target_price_12m"),
+                "target_price_exit_multiple_12m": rev_dcf.get("target_price_exit_multiple_12m"),
+                "forward_dcf_base": fwd_base.get("target_price"),
+                "consensus_target_mean": cons_mean,
+            }
+    return valuation_targets
+
+
+def _read_raw_transcripts(clean_ticker: str, warnings: List[str]) -> Dict[str, Any]:
+    raw_transcripts: Dict[str, Any] = {}
+    try:
+        from tools.market.adapters import transcript_vault_adapter as tv_adapter
+        base_dir = getattr(tv_adapter, "DEFAULT_TRANSCRIPT_CACHE_DIR", None)
+        if base_dir is not None and Path(base_dir).is_dir():
+            tx_candidates = symbol_lookup_variants(clean_ticker, "TH")
+            for tx_sym in tx_candidates:
+                cached_quarters = tv_adapter.list_cached_transcripts(tx_sym, base_dir=Path(base_dir)) or []
+                for qtr in cached_quarters:
+                    if qtr in raw_transcripts:
+                        continue
+                    txt = tv_adapter.load_transcript_text(tx_sym, qtr, base_dir=Path(base_dir))
+                    if txt:
+                        raw_transcripts[qtr] = {
+                            "quarter": qtr,
+                            "word_count": len(txt.split()),
+                            "text": txt,
+                        }
+    except Exception as exc:
+        logger.debug("[EquityCorpusAdapter] Raw transcript cache scan skipped for %s: %s", clean_ticker, exc)
+        warnings.append(f"Failed to scan raw transcripts for {clean_ticker}: {exc}")
+    return raw_transcripts
+
+
+def _corpus_metadata(
+    snapshot: EquityCorpusSnapshot,
+    analysis: Fields,
+    warnings: List[str],
+    financials_has_sec: bool,
+    insider_db_has_form4: bool,
+) -> Dict[str, Any]:
+    """How much was found, and what is missing."""
+    has_quant = bool(analysis)
+    has_insider_db = bool(
+        isinstance(snapshot.insider_db, dict)
+        and (
+            (snapshot.insider_db.get("open_market_buy_count") or 0) > 0
+            or (snapshot.insider_db.get("open_market_sale_count") or 0) > 0
+            or (snapshot.insider_db.get("paired_exercise_sale_count") or 0) > 0
+            or (snapshot.insider_db.get("recent_notable") or [])
+            or (snapshot.insider_db.get("transactions") or [])
+        )
+    )
+    return {
+        "counts": {
+            "historical_analyses": len(snapshot.historical_analyses),
+            "earnings_calls": len(snapshot.earnings_calls),
+            "news_items": len(snapshot.news),
+            "youtube_mentions": len(snapshot.youtube_mentions),
+            "user_notes": len(snapshot.notes),
+            "thesis_pending_exceptions": len(snapshot.thesis_pending_exceptions or []),
+            "thesis_history": len(snapshot.thesis_history),
+            "dcf_evaluations": len(snapshot.dcf_evaluations),
+            "estimate_records": len(snapshot.estimate_records),
+            "roundtable_sessions": len(snapshot.roundtable_sessions),
+            "earnings_call_runs": len(snapshot.earnings_call_runs),
+            "raw_transcripts": len(snapshot.raw_transcripts),
+        },
+        "warnings": warnings,
+        "has_latest_analysis": bool(snapshot.latest_analysis),
+        "has_financials": bool(snapshot.financials or snapshot.sec_financials or has_quant or snapshot.pit_ledger),
+        "has_sec_filings": bool(snapshot.sec_financials or financials_has_sec),
+        "has_insider_trades": bool(
+            snapshot.sec_insider_trades
+            or has_insider_db
+            or analysis.section("insider_conviction")
+        ),
+        "has_sec_data": bool(
+            snapshot.sec_financials or financials_has_sec or snapshot.sec_insider_trades or insider_db_has_form4
+        ),
+        "has_options_data": bool(snapshot.options_chain or snapshot.max_pain or snapshot.put_call_ratios),
+        "has_put_call_ratios": bool(snapshot.put_call_ratios),
+        "has_consensus": bool(snapshot.consensus),
+        "has_portfolio_holding": bool(snapshot.portfolio_holding and snapshot.portfolio_holding.get("is_held")),
+        "has_portfolio_overview": bool(snapshot.portfolio_overview),
+        "has_investor_essence": bool(snapshot.investor_essence_context),
+        "has_macro_context": bool(snapshot.macro_context),
+        "has_daily_digest": bool(snapshot.daily_digest),
+        "has_weekly_digest": bool(snapshot.weekly_digest),
+        "has_active_thesis": bool(snapshot.active_thesis),
+        "has_position_review": bool(snapshot.position_review),
+        "has_promise_scores": bool(snapshot.promise_scores),
+        "has_pit_ledger": bool(snapshot.pit_ledger),
+        "has_roundtable_sessions": bool(snapshot.roundtable_sessions),
+        "has_finra_shortvol": bool(snapshot.finra_shortvol),
+        "has_raw_transcripts": bool(snapshot.raw_transcripts),
+        "has_catalyst_ledger": bool(snapshot.catalyst_ledger),
+        "has_thesis_history": bool(snapshot.thesis_history),
+        "has_dcf_evaluations": bool(snapshot.dcf_evaluations),
+        "has_estimate_records": bool(snapshot.estimate_records),
+        "has_earnings_call_runs": bool(snapshot.earnings_call_runs),
+        "has_analyst_context": bool(snapshot.analyst_context),
+        "has_holding_advisory": bool(snapshot.holding_advisory),
+        "has_watchlist_item": bool(snapshot.watchlist_item),
+    }
 
 
 class EquityCorpusAdapter(EquityCorpusReaderPort):
@@ -312,21 +558,8 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             warnings.append(f"Failed to discover historical equity analyses for {ticker}: {exc}")
         return records
 
-    def capture_snapshot(self, ticker: str, market: str = "US") -> EquityCorpusSnapshot:
-        clean_ticker = (ticker or "").strip().upper()
-        clean_market = (market or "US").strip().upper()
-        snapshot_at = _utc_now_iso()
-        warnings: List[str] = []
-
-        # 1. Latest Analysis Sidecar & Historical Analyses (newest-first & deduplicated)
-        latest_analysis = self._vault_adapter.get_detail(clean_ticker)
-        analysis = fields_of_detail(latest_analysis)
-        historical_analyses = self._read_historical_analyses(clean_ticker, warnings)
-
-        if not latest_analysis:
-            warnings.append(f"No baseline analysis found in Vault for {clean_ticker}")
-
-        # 2. Financial Statements (injected offline SQLite v6 cache or disk cache, zero HTTP)
+    def _read_financials(self, clean_ticker: str, clean_market: str, warnings: List[str]) -> Any:
+        """Financial Statements (injected offline SQLite v6 cache or disk cache, zero HTTP)."""
         financials = None
         if self._financials_provider is not None:
             try:
@@ -352,17 +585,12 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                     financials = json.loads(fin_cache_file.read_text(encoding="utf-8"))
             except Exception as exc:
                 logger.debug("[EquityCorpusAdapter] No cached financials file: %s", exc)
+        return financials
 
-        # Obtain shared terminal in-memory TTL cache if available
-        cache = None
-        try:
-            from tools.market.terminal_v2.bootstrap import get_shared_market_cache
-
-            cache = get_shared_market_cache()
-        except Exception as exc:
-            logger.debug("[EquityCorpusAdapter] Optional terminal cache lookup: %s", exc)
-
-        # 3. SEC EDGAR Financials & Form 4 Insider Trades (US only; resolve CIK_10 + peek_data)
+    def _read_sec_filings(
+        self, clean_ticker: str, clean_market: str, warnings: List[str], cache: Any,
+    ) -> Tuple[Any, Any]:
+        """SEC EDGAR Financials & Form 4 Insider Trades (US only; resolve CIK_10 + peek_data)."""
         sec_financials = None
         sec_insider_trades = None
         if clean_market == "US":
@@ -417,8 +645,12 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
 
         else:
             warnings.append(f"SEC EDGAR filings not applicable for {clean_market} market")
+        return sec_financials, sec_insider_trades
 
-        # 4. News, Digest Takeaways, and Curated References
+    def _read_news(
+        self, clean_ticker: str, clean_market: str, warnings: List[str], cache: Any,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """News, Digest Takeaways, and Curated References; the notes when the same pass over the Vault read them."""
         prefetched_note_list: Optional[Dict[str, Any]] = None
         can_single_pass_vault = (
             callable(getattr(self._vault_adapter, "capture_news_and_notes", None))
@@ -519,223 +751,58 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             pass
 
         news_items = self._dedupe_news_items(news_items)
+        return news_items, youtube_mentions, prefetched_note_list
 
-        # 4b. SQLite 180D Insider Intelligence DB & Analyst Context Cache
-        insider_db = self._call_provider(
-            self._insider_db_provider, clean_ticker, warnings, "insider DB summary"
-        )
-        analyst_context = self._call_provider(
-            self._analyst_context_provider, clean_ticker, warnings, "analyst context cache"
-        )
-
-        financials_has_sec = isinstance(financials, dict) and str(financials.get("provider") or "").lower() in {
-            "edgartools",
-            "sec_edgar",
-            "sec",
-        }
-        insider_db_has_form4 = isinstance(insider_db, dict) and (
-            str(insider_db.get("source_provenance") or "").upper()
-            in {"SEC_FORM4_XML", "MIXED_FORM4_AND_YFINANCE"}
-            or any(isinstance(t, dict) and bool(t.get("has_raw_xml")) for t in (insider_db.get("transactions") or []))
-        )
-        if clean_market == "US":
-            if not sec_financials and not financials_has_sec:
-                warnings.append(f"SEC EDGAR financial statements not cached for {clean_ticker}")
-            if not sec_insider_trades and not insider_db_has_form4:
-                warnings.append(f"SEC Form 4 insider transactions not cached for {clean_ticker}")
-
-        # 5. Options Chain, Max Pain, Put/Call Ratios, Consensus, FINRA Short Volume
+    def _read_cached_options(self, clean_ticker: str, cache: Any) -> Tuple[Any, Any, Any, Any]:
         options_chain = None
         max_pain = None
-        put_call_ratios = None
         consensus = None
         finra_shortvol = None
-        if clean_market == "US":
-            if cache:
-                try:
-                    opt_entry = self._cache_lookup(cache, f"yahoo:options:{clean_ticker}")
-                    if opt_entry is not None:
-                        options_chain = _serialize_cache_object(opt_entry)
-                    cons_entry = self._cache_lookup(cache, f"yahoo:consensus:{clean_ticker}")
-                    if cons_entry is not None:
-                        consensus = _serialize_cache_object(cons_entry)
-                    sv_entry = self._cache_lookup(cache, "finra:shortvol:latest")
-                    if sv_entry is not None:
-                        sv_data = _serialize_cache_object(sv_entry)
-                        if isinstance(sv_data, dict):
-                            finra_shortvol = sv_data.get(clean_ticker) or sv_data.get(clean_ticker.upper())
-                            if finra_shortvol is None and str(sv_data.get("symbol") or "").upper() == clean_ticker:
-                                finra_shortvol = sv_data
-                except Exception as exc:
-                    logger.debug("[EquityCorpusAdapter] Optional terminal cache read: %s", exc)
+        if cache:
+            try:
+                opt_entry = self._cache_lookup(cache, f"yahoo:options:{clean_ticker}")
+                if opt_entry is not None:
+                    options_chain = _serialize_cache_object(opt_entry)
+                cons_entry = self._cache_lookup(cache, f"yahoo:consensus:{clean_ticker}")
+                if cons_entry is not None:
+                    consensus = _serialize_cache_object(cons_entry)
+                sv_entry = self._cache_lookup(cache, "finra:shortvol:latest")
+                if sv_entry is not None:
+                    sv_data = _serialize_cache_object(sv_entry)
+                    if isinstance(sv_data, dict):
+                        finra_shortvol = sv_data.get(clean_ticker) or sv_data.get(clean_ticker.upper())
+                        if finra_shortvol is None and str(sv_data.get("symbol") or "").upper() == clean_ticker:
+                            finra_shortvol = sv_data
+            except Exception as exc:
+                logger.debug("[EquityCorpusAdapter] Optional terminal cache read: %s", exc)
 
-            if options_chain is None:
-                try:
-                    opt_file = Path("data/cache") / f"options_chain_{clean_ticker}.json"
-                    if opt_file.is_file():
-                        options_chain = json.loads(opt_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
+        if options_chain is None:
+            try:
+                opt_file = Path("data/cache") / f"options_chain_{clean_ticker}.json"
+                if opt_file.is_file():
+                    options_chain = json.loads(opt_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
 
-            if max_pain is None:
-                try:
-                    mp_file = Path("data/cache") / f"max_pain_{clean_ticker}.json"
-                    if mp_file.is_file():
-                        max_pain = json.loads(mp_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
+        if max_pain is None:
+            try:
+                mp_file = Path("data/cache") / f"max_pain_{clean_ticker}.json"
+                if mp_file.is_file():
+                    max_pain = json.loads(mp_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
 
-            if consensus is None:
-                try:
-                    cons_file = Path("data/cache") / f"consensus_{clean_ticker}.json"
-                    if cons_file.is_file():
-                        consensus = json.loads(cons_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
+        if consensus is None:
+            try:
+                cons_file = Path("data/cache") / f"consensus_{clean_ticker}.json"
+                if cons_file.is_file():
+                    consensus = json.loads(cons_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return options_chain, max_pain, consensus, finra_shortvol
 
-            if options_chain and (max_pain is None or put_call_ratios is None):
-                try:
-                    from tools.market.terminal_v2.domain.calculations import (
-                        calculate_max_pain,
-                        calculate_put_call_ratios,
-                    )
-                    from tools.market.terminal_v2.domain.models import OptionContract
-
-                    raw_contracts = options_chain.get("contracts") if isinstance(options_chain, dict) else None
-                    if isinstance(raw_contracts, list) and raw_contracts:
-                        contracts: List[OptionContract] = []
-                        for rc in raw_contracts:
-                            if isinstance(rc, OptionContract):
-                                contracts.append(rc)
-                            elif (
-                                isinstance(rc, dict)
-                                and rc.get("expiry")
-                                and rc.get("strike") is not None
-                                and rc.get("side")
-                            ):
-                                contracts.append(
-                                    OptionContract(
-                                        occ_symbol=str(rc.get("occ_symbol") or ""),
-                                        underlying=str(rc.get("underlying") or clean_ticker),
-                                        expiry=str(rc.get("expiry")),
-                                        strike=float(rc.get("strike")),
-                                        side=str(rc.get("side")),
-                                        open_interest=int(rc.get("open_interest") or 0),
-                                        volume=int(rc.get("volume") or 0),
-                                        bid=rc.get("bid"),
-                                        ask=rc.get("ask"),
-                                        last_price=rc.get("last_price"),
-                                        implied_volatility=rc.get("implied_volatility"),
-                                        delta=rc.get("delta"),
-                                        gamma=rc.get("gamma"),
-                                        vega=rc.get("vega"),
-                                        theta=rc.get("theta"),
-                                        rho=rc.get("rho"),
-                                        multiplier=int(rc.get("multiplier") or 100),
-                                        is_standard=bool(rc.get("is_standard", True)),
-                                    )
-                                )
-                        if contracts:
-                            standard_contracts = [c for c in contracts if getattr(c, "is_standard", True)]
-                            today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                            active_contracts = [
-                                c for c in standard_contracts
-                                if str(getattr(c, "expiry", "") or "") >= today_iso
-                            ] or standard_contracts
-                            oi_contracts = [
-                                c for c in active_contracts
-                                if int(getattr(c, "open_interest", 0) or 0) > 0
-                            ] or active_contracts
-                            expiries = sorted({c.expiry for c in oi_contracts if c.expiry})
-                        else:
-                            oi_contracts = []
-                            expiries = []
-                        if oi_contracts and expiries:
-                            nearest_expiry = expiries[0]
-                            spot_px = options_chain.get("underlying_price")
-                            if spot_px is None:
-                                spot_px = analysis.get("raw_analysis_price")
-                            spot_float = float(spot_px) if spot_px is not None else None
-                            if max_pain is None:
-                                max_pain = _serialize_cache_object(
-                                    calculate_max_pain(
-                                        oi_contracts,
-                                        clean_ticker,
-                                        nearest_expiry,
-                                        spot_price=spot_float,
-                                    )
-                                )
-                                if isinstance(max_pain, dict) and len(expiries) > 1:
-                                    max_pain["by_expiry"] = [
-                                        _serialize_cache_object(
-                                            calculate_max_pain(
-                                                oi_contracts,
-                                                clean_ticker,
-                                                exp,
-                                                spot_price=spot_float,
-                                            )
-                                        )
-                                        for exp in expiries
-                                    ]
-                            if put_call_ratios is None:
-                                put_call_ratios = _serialize_cache_object(
-                                    calculate_put_call_ratios(oi_contracts, clean_ticker, nearest_expiry)
-                                )
-                                if isinstance(put_call_ratios, dict) and len(expiries) > 1:
-                                    put_call_ratios["by_expiry"] = [
-                                        _serialize_cache_object(
-                                            calculate_put_call_ratios(oi_contracts, clean_ticker, exp)
-                                        )
-                                        for exp in expiries
-                                    ]
-                except Exception as exc:
-                    logger.debug("[EquityCorpusAdapter] Options derivation failed for %s: %s", clean_ticker, exc)
-
-            if not options_chain:
-                warnings.append(f"Options chain data not cached for {clean_ticker}")
-            if not consensus and not analyst_context:
-                warnings.append(f"Analyst consensus not cached for {clean_ticker}")
-        else:
-            warnings.append(f"US options / analyst consensus not applicable for {clean_market} market")
-
-        # Merge/backfill NASQ consensus fields from analyst_context when cache lacks target prices
-        if isinstance(analyst_context, dict):
-            if not isinstance(consensus, dict) or not consensus:
-                consensus = {
-                    "target_mean": analyst_context.get("target_mean"),
-                    "target_low": analyst_context.get("target_low"),
-                    "target_high": analyst_context.get("target_high"),
-                    "num_analysts": analyst_context.get("num_analysts"),
-                    "source_as_of": analyst_context.get("source_as_of"),
-                }
-            else:
-                consensus = dict(consensus)
-                for cons_k in ("target_mean", "target_low", "target_high", "num_analysts", "source_as_of"):
-                    if consensus.get(cons_k) is None and analyst_context.get(cons_k) is not None:
-                        consensus[cons_k] = analyst_context.get(cons_k)
-
-        # Extract valuation_targets cleanly when latest_analysis provides reverse/forward targets
-        valuation_targets: Optional[Dict[str, Any]] = None
-        if isinstance(latest_analysis, dict):
-            rev_dcf = analysis.section("reverse_dcf_result")
-            fwd_dcf = analysis.section("dcf_result")
-            fwd_base = fwd_dcf.get("scenarios", {}).get("base") or {}
-            if rev_dcf or fwd_dcf or consensus:
-                cons_mean = (
-                    (consensus.get("target_mean") or consensus.get("target_price"))
-                    if isinstance(consensus, dict)
-                    else None
-                )
-                valuation_targets = {
-                    "mos_entry_price_today": rev_dcf.get("mos_entry_price_today"),
-                    "intrinsic_value_today": rev_dcf.get("intrinsic_value_today"),
-                    "target_price_12m": rev_dcf.get("target_price_12m"),
-                    "target_price_exit_multiple_12m": rev_dcf.get("target_price_exit_multiple_12m"),
-                    "forward_dcf_base": fwd_base.get("target_price"),
-                    "consensus_target_mean": cons_mean,
-                }
-
-        # 6. Earnings Call Notes from canonical Vault V2 partitions.
+    def _read_earnings_calls(self, clean_ticker: str) -> List[Dict[str, Any]]:
+        """Earnings Call Notes from canonical Vault V2 partitions."""
         earnings_calls: List[Dict[str, Any]] = []
         seen_ec_paths: set[str] = set()
         ec_dirs = [
@@ -776,8 +843,12 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             )
         except Exception:
             pass
+        return earnings_calls
 
-        # 7. User Notes & Dated Analysis Note Body (all retained dates)
+    def _read_user_notes(
+        self, clean_ticker: str, warnings: List[str], prefetched_note_list: Optional[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """User Notes & Dated Analysis Note Body (all retained dates)."""
         user_notes: List[Dict[str, Any]] = []
         analysis_note_content: Optional[Dict[str, Any]] = None
         try:
@@ -846,9 +917,10 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                         warnings.append(f"Failed to read analysis note {rel_path}: {note_exc}")
         except Exception as notes_exc:
             warnings.append(f"Failed to list vault notes for {clean_ticker}: {notes_exc}")
+        return user_notes, analysis_note_content
 
-        # 8. Portfolio Position Context, Watchlist & Holding Advisory
-        # Prefer live PortfolioService truth over potentially stale sidecar portfolio_context
+    def _read_holding(self, clean_ticker: str, warnings: List[str], latest_analysis: Any) -> Optional[Dict[str, Any]]:
+        """Prefer live PortfolioService truth over potentially stale sidecar portfolio_context."""
         portfolio_holding = None
         if self._portfolio_provider is not None:
             portfolio_holding = self._call_provider(
@@ -865,32 +937,12 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             for extra_k in ("bucket_name", "strategy_bucket", "target_weight_pct"):
                 if portfolio_holding.get(extra_k) is None and sidecar_port_ctx.get(extra_k) is not None:
                     portfolio_holding[extra_k] = sidecar_port_ctx.get(extra_k)
+        return portfolio_holding
 
-        holding_advisory = self._call_provider(
-            self._holding_advisory_provider, clean_ticker, warnings, "holding advisory"
-        )
-        watchlist_item = self._call_provider(
-            self._watchlist_provider, clean_ticker, warnings, "watchlist entry"
-        )
-
-        # 9. Active Stock Thesis, Watchdog Breaches, Position Review & Promise Credibility
-        active_thesis = self._call_provider(
-            self._active_thesis_provider, clean_ticker, warnings, "active thesis"
-        )
-        thesis_pending_exceptions = self._call_provider(
-            self._thesis_exceptions_provider, clean_ticker, warnings, "thesis pending exceptions", default=[]
-        )
-        position_review = self._call_provider(
-            self._position_review_provider, clean_ticker, warnings, "position review"
-        )
-        promise_scores = self._call_provider(
-            self._promise_scores_provider, clean_ticker, warnings, "promise scores"
-        )
-        if promise_scores is None:
-            promise_scores = self._load_local_promise_scores(clean_ticker)
-
-        # 10. OHLCV Market Summary
-        # 10. OHLCV Market Summary (embedded snapshot enriched/fallback via offline OHLCV cache)
+    def _read_price_summary(
+        self, clean_ticker: str, clean_market: str, warnings: List[str], analysis: Fields,
+    ) -> Optional[Dict[str, Any]]:
+        """OHLCV Market Summary (embedded snapshot enriched/fallback via offline OHLCV cache)."""
         ohlcv_summary: Optional[Dict[str, Any]] = dict(analysis.section("atomic_market_snapshot")) or None
         if self._ohlcv_provider is not None:
             try:
@@ -904,8 +956,10 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
                                 ohlcv_summary[k] = v
             except Exception as exc:
                 warnings.append(f"Failed to read cached OHLCV summary for {clean_ticker}: {exc}")
+        return ohlcv_summary
 
-        # 11. Guru Roundtable Parity Context (Portfolio Overview, Investor Essence, Macro, Digest)
+    def _read_wider_context(self, clean_ticker: str, warnings: List[str]) -> Dict[str, Any]:
+        """Guru Roundtable parity & extended ledgers, by the names of the snapshot's fields."""
         portfolio_overview = self._call_zero_arg_provider(
             self._portfolio_overview_provider, warnings, "portfolio overview"
         )
@@ -919,7 +973,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             self._digest_provider, warnings, "daily market digest"
         )
 
-        # 7b. Guru Roundtable parity & extended ledgers (Weekly Digest, Thesis History, PIT, DCF, Estimates, Catalysts, Roundtable, Earnings Runs, Raw Transcripts)
+        # Weekly Digest, Thesis History, PIT, DCF, Estimates, Catalysts, Roundtable, Earnings Runs, Raw Transcripts
         weekly_digest = self._call_zero_arg_provider(
             self._weekly_digest_provider, warnings, "weekly digest"
         )
@@ -945,93 +999,144 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             self._earnings_call_runs_provider, clean_ticker, warnings, "earnings call runs", default=[]
         ) or []
 
-        raw_transcripts: Dict[str, Any] = {}
-        try:
-            from tools.market.adapters import transcript_vault_adapter as tv_adapter
-            base_dir = getattr(tv_adapter, "DEFAULT_TRANSCRIPT_CACHE_DIR", None)
-            if base_dir is not None and Path(base_dir).is_dir():
-                tx_candidates = symbol_lookup_variants(clean_ticker, "TH")
-                for tx_sym in tx_candidates:
-                    cached_quarters = tv_adapter.list_cached_transcripts(tx_sym, base_dir=Path(base_dir)) or []
-                    for qtr in cached_quarters:
-                        if qtr in raw_transcripts:
-                            continue
-                        txt = tv_adapter.load_transcript_text(tx_sym, qtr, base_dir=Path(base_dir))
-                        if txt:
-                            raw_transcripts[qtr] = {
-                                "quarter": qtr,
-                                "word_count": len(txt.split()),
-                                "text": txt,
-                            }
-        except Exception as exc:
-            logger.debug("[EquityCorpusAdapter] Raw transcript cache scan skipped for %s: %s", clean_ticker, exc)
-            warnings.append(f"Failed to scan raw transcripts for {clean_ticker}: {exc}")
-
-        has_quant = bool(analysis)
-        has_insider_db = bool(
-            isinstance(insider_db, dict)
-            and (
-                (insider_db.get("open_market_buy_count") or 0) > 0
-                or (insider_db.get("open_market_sale_count") or 0) > 0
-                or (insider_db.get("paired_exercise_sale_count") or 0) > 0
-                or (insider_db.get("recent_notable") or [])
-                or (insider_db.get("transactions") or [])
-            )
-        )
-        metadata = {
-            "counts": {
-                "historical_analyses": len(historical_analyses),
-                "earnings_calls": len(earnings_calls),
-                "news_items": len(news_items),
-                "youtube_mentions": len(youtube_mentions),
-                "user_notes": len(user_notes),
-                "thesis_pending_exceptions": len(thesis_pending_exceptions or []),
-                "thesis_history": len(thesis_history),
-                "dcf_evaluations": len(dcf_evaluations),
-                "estimate_records": len(estimate_records),
-                "roundtable_sessions": len(roundtable_sessions),
-                "earnings_call_runs": len(earnings_call_runs),
-                "raw_transcripts": len(raw_transcripts),
-            },
-            "warnings": warnings,
-            "has_latest_analysis": bool(latest_analysis),
-            "has_financials": bool(financials or sec_financials or has_quant or pit_ledger),
-            "has_sec_filings": bool(sec_financials or financials_has_sec),
-            "has_insider_trades": bool(
-                sec_insider_trades
-                or has_insider_db
-                or analysis.section("insider_conviction")
-            ),
-            "has_sec_data": bool(
-                sec_financials or financials_has_sec or sec_insider_trades or insider_db_has_form4
-            ),
-            "has_options_data": bool(options_chain or max_pain or put_call_ratios),
-            "has_put_call_ratios": bool(put_call_ratios),
-            "has_consensus": bool(consensus),
-            "has_portfolio_holding": bool(portfolio_holding and portfolio_holding.get("is_held")),
-            "has_portfolio_overview": bool(portfolio_overview),
-            "has_investor_essence": bool(investor_essence_context),
-            "has_macro_context": bool(macro_context),
-            "has_daily_digest": bool(daily_digest),
-            "has_weekly_digest": bool(weekly_digest),
-            "has_active_thesis": bool(active_thesis),
-            "has_position_review": bool(position_review),
-            "has_promise_scores": bool(promise_scores),
-            "has_pit_ledger": bool(pit_ledger),
-            "has_roundtable_sessions": bool(roundtable_sessions),
-            "has_finra_shortvol": bool(finra_shortvol),
-            "has_raw_transcripts": bool(raw_transcripts),
-            "has_catalyst_ledger": bool(catalyst_ledger),
-            "has_thesis_history": bool(thesis_history),
-            "has_dcf_evaluations": bool(dcf_evaluations),
-            "has_estimate_records": bool(estimate_records),
-            "has_earnings_call_runs": bool(earnings_call_runs),
-            "has_analyst_context": bool(analyst_context),
-            "has_holding_advisory": bool(holding_advisory),
-            "has_watchlist_item": bool(watchlist_item),
+        raw_transcripts = _read_raw_transcripts(clean_ticker, warnings)
+        return {
+            "portfolio_overview": portfolio_overview,
+            "investor_essence_context": investor_essence_context,
+            "macro_context": macro_context,
+            "daily_digest": daily_digest,
+            "weekly_digest": weekly_digest,
+            "thesis_history": thesis_history,
+            "pit_ledger": pit_ledger,
+            "dcf_evaluations": dcf_evaluations,
+            "estimate_records": estimate_records,
+            "catalyst_ledger": catalyst_ledger,
+            "roundtable_sessions": roundtable_sessions,
+            "earnings_call_runs": earnings_call_runs,
+            "raw_transcripts": raw_transcripts,
         }
 
-        return EquityCorpusSnapshot(
+    def capture_snapshot(self, ticker: str, market: str = "US") -> EquityCorpusSnapshot:
+        clean_ticker = (ticker or "").strip().upper()
+        clean_market = (market or "US").strip().upper()
+        snapshot_at = _utc_now_iso()
+        warnings: List[str] = []
+
+        # 1. Latest Analysis Sidecar & Historical Analyses (newest-first & deduplicated)
+        latest_analysis = self._vault_adapter.get_detail(clean_ticker)
+        analysis = fields_of_detail(latest_analysis)
+        historical_analyses = self._read_historical_analyses(clean_ticker, warnings)
+
+        if not latest_analysis:
+            warnings.append(f"No baseline analysis found in Vault for {clean_ticker}")
+
+        # 2. Financial Statements (injected offline SQLite v6 cache or disk cache, zero HTTP)
+        financials = self._read_financials(clean_ticker, clean_market, warnings)
+
+        # Obtain shared terminal in-memory TTL cache if available
+        cache = None
+        try:
+            from tools.market.terminal_v2.bootstrap import get_shared_market_cache
+
+            cache = get_shared_market_cache()
+        except Exception as exc:
+            logger.debug("[EquityCorpusAdapter] Optional terminal cache lookup: %s", exc)
+
+        # 3. SEC EDGAR Financials & Form 4 Insider Trades (US only; resolve CIK_10 + peek_data)
+        sec_financials, sec_insider_trades = self._read_sec_filings(clean_ticker, clean_market, warnings, cache)
+
+        # 4. News, Digest Takeaways, and Curated References
+        news_items, youtube_mentions, prefetched_note_list = self._read_news(
+            clean_ticker, clean_market, warnings, cache,
+        )
+
+        # 4b. SQLite 180D Insider Intelligence DB & Analyst Context Cache
+        insider_db = self._call_provider(
+            self._insider_db_provider, clean_ticker, warnings, "insider DB summary"
+        )
+        analyst_context = self._call_provider(
+            self._analyst_context_provider, clean_ticker, warnings, "analyst context cache"
+        )
+
+        financials_has_sec = isinstance(financials, dict) and str(financials.get("provider") or "").lower() in {
+            "edgartools",
+            "sec_edgar",
+            "sec",
+        }
+        insider_db_has_form4 = isinstance(insider_db, dict) and (
+            str(insider_db.get("source_provenance") or "").upper()
+            in {"SEC_FORM4_XML", "MIXED_FORM4_AND_YFINANCE"}
+            or any(isinstance(t, dict) and bool(t.get("has_raw_xml")) for t in (insider_db.get("transactions") or []))
+        )
+        if clean_market == "US":
+            if not sec_financials and not financials_has_sec:
+                warnings.append(f"SEC EDGAR financial statements not cached for {clean_ticker}")
+            if not sec_insider_trades and not insider_db_has_form4:
+                warnings.append(f"SEC Form 4 insider transactions not cached for {clean_ticker}")
+
+        # 5. Options Chain, Max Pain, Put/Call Ratios, Consensus, FINRA Short Volume
+        options_chain = None
+        max_pain = None
+        put_call_ratios = None
+        consensus = None
+        finra_shortvol = None
+        if clean_market == "US":
+            options_chain, max_pain, consensus, finra_shortvol = self._read_cached_options(clean_ticker, cache)
+            max_pain, put_call_ratios = _derive_from_options(clean_ticker, analysis, options_chain, max_pain)
+
+            if not options_chain:
+                warnings.append(f"Options chain data not cached for {clean_ticker}")
+            if not consensus and not analyst_context:
+                warnings.append(f"Analyst consensus not cached for {clean_ticker}")
+        else:
+            warnings.append(f"US options / analyst consensus not applicable for {clean_market} market")
+
+        # Merge/backfill NASQ consensus fields from analyst_context when cache lacks target prices
+        consensus = _fill_consensus(analyst_context, consensus)
+
+        # Extract valuation_targets cleanly when latest_analysis provides reverse/forward targets
+        valuation_targets = _valuation_targets(latest_analysis, analysis, consensus)
+
+        # 6. Earnings Call Notes from canonical Vault V2 partitions.
+        earnings_calls = self._read_earnings_calls(clean_ticker)
+
+        # 7. User Notes & Dated Analysis Note Body (all retained dates)
+        user_notes, analysis_note_content = self._read_user_notes(clean_ticker, warnings, prefetched_note_list)
+
+        # 8. Portfolio Position Context, Watchlist & Holding Advisory
+        # Prefer live PortfolioService truth over potentially stale sidecar portfolio_context
+        portfolio_holding = self._read_holding(clean_ticker, warnings, latest_analysis)
+
+        holding_advisory = self._call_provider(
+            self._holding_advisory_provider, clean_ticker, warnings, "holding advisory"
+        )
+        watchlist_item = self._call_provider(
+            self._watchlist_provider, clean_ticker, warnings, "watchlist entry"
+        )
+
+        # 9. Active Stock Thesis, Watchdog Breaches, Position Review & Promise Credibility
+        active_thesis = self._call_provider(
+            self._active_thesis_provider, clean_ticker, warnings, "active thesis"
+        )
+        thesis_pending_exceptions = self._call_provider(
+            self._thesis_exceptions_provider, clean_ticker, warnings, "thesis pending exceptions", default=[]
+        )
+        position_review = self._call_provider(
+            self._position_review_provider, clean_ticker, warnings, "position review"
+        )
+        promise_scores = self._call_provider(
+            self._promise_scores_provider, clean_ticker, warnings, "promise scores"
+        )
+        if promise_scores is None:
+            promise_scores = self._load_local_promise_scores(clean_ticker)
+
+        # 10. OHLCV Market Summary
+        ohlcv_summary = self._read_price_summary(clean_ticker, clean_market, warnings, analysis)
+
+        # 11. Guru Roundtable Parity Context (Portfolio Overview, Investor Essence, Macro, Digest)
+        wider = self._read_wider_context(clean_ticker, warnings)
+
+        snapshot = EquityCorpusSnapshot(
             ticker=clean_ticker,
             market=clean_market,
             snapshot_at=snapshot_at,
@@ -1061,19 +1166,8 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             position_review=position_review,
             promise_scores=promise_scores,
             put_call_ratios=put_call_ratios,
-            portfolio_overview=portfolio_overview,
-            investor_essence_context=investor_essence_context,
-            macro_context=macro_context,
-            daily_digest=daily_digest,
-            weekly_digest=weekly_digest,
-            thesis_history=thesis_history,
-            pit_ledger=pit_ledger,
-            dcf_evaluations=dcf_evaluations,
-            estimate_records=estimate_records,
-            catalyst_ledger=catalyst_ledger,
-            roundtable_sessions=roundtable_sessions,
-            earnings_call_runs=earnings_call_runs,
-            raw_transcripts=raw_transcripts,
             finra_shortvol=finra_shortvol,
-            metadata=metadata,
+            **wider,
         )
+        snapshot.metadata = _corpus_metadata(snapshot, analysis, warnings, financials_has_sec, insider_db_has_form4)
+        return snapshot

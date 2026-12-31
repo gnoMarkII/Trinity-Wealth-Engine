@@ -424,17 +424,7 @@ def _format_financials_v6_section(fin: Dict[str, Any], section_num: int) -> List
     return lines
 
 
-def _format_roundtable_parity_sections(
-    snapshot: EquityCorpusSnapshot,
-    *,
-    ccy: str,
-    analysis_date: Any,
-    macro_alignment: str,
-    macro_note: str,
-) -> List[str]:
-    """Render Guru Roundtable parity context (@Portfolio, @Essence, Live @Macro/@Digest, Drift)."""
-    lines: List[str] = []
-    po = snapshot.portfolio_overview
+def _add_portfolio_overview(lines: List[str], po: Dict[str, Any]) -> None:
     if isinstance(po, dict) and po:
         adv_sum = po.get("advisory_summary") if isinstance(po.get("advisory_summary"), dict) else {}
         rr = adv_sum.get("risk_radar") if isinstance(adv_sum.get("risk_radar"), dict) else {}
@@ -516,7 +506,8 @@ def _format_roundtable_parity_sections(
                 )
         lines.append("")
 
-    es = snapshot.investor_essence_context
+
+def _add_investor_essence(lines: List[str], es: Dict[str, Any]) -> None:
     if isinstance(es, dict) and es:
         if not lines:
             lines.extend(["---", "", "## 8. @Essence & Investor Policy Parity (Roundtable Context)"])
@@ -576,6 +567,236 @@ def _format_roundtable_parity_sections(
                 lines.append(f"- **Purpose Bucket Policy:** {bp_str}")
         lines.append("")
 
+
+def _add_macro_context(
+    analysis_date: Any, macro_alignment: Any, macro_note: str, lines: List[str], mc: Dict[str, Any],
+) -> None:
+    if isinstance(mc, dict) and mc:
+        macro_dt = (
+            mc.get("evaluated_at")
+            or mc.get("as_of_date")
+            or mc.get("generated_at")
+            or mc.get("date")
+            or mc.get("updated_at")
+            or "N/A"
+        )
+        lines.append(
+            f"- **Macro Drift Check:** Sidecar Analysis Date=`{analysis_date or 'N/A'}` (Embedded Macro Status: `{macro_alignment}` {f'— {macro_note}' if macro_note else ''}) "
+            f"vs Live `@Macro` Timestamp=`{macro_dt}`"
+        )
+        regime = mc.get("macro_regime") or mc.get("regime") or mc.get("overall_regime") or mc.get("regime_summary")
+        if isinstance(regime, dict):
+            regime = (
+                regime.get("current_regime")
+                or regime.get("label")
+                or regime.get("regime")
+                or json.dumps(regime, default=str)
+            )
+        elif not regime:
+            regime = mc.get("overall_regime")
+        if regime:
+            conv_str = f" | Conviction: `{mc.get('conviction_level')}`" if mc.get("conviction_level") else ""
+            align_str = f" | Alignment: `{mc.get('quant_narrative_alignment')}`" if mc.get('quant_narrative_alignment') else ""
+            lines.append(f"- **Live Macro Regime:** `{regime}`{conv_str}{align_str}")
+        if mc.get("summary") or mc.get("conviction_rationale"):
+            lines.append(f"- **Live Macro Summary:** {mc.get('summary') or mc.get('conviction_rationale')}")
+
+        reg_assess = mc.get("regional_assessments")
+        if isinstance(reg_assess, dict) and reg_assess:
+            reg_bits: List[str] = []
+            for rname, rval in reg_assess.items():
+                if isinstance(rval, dict):
+                    reg_bits.append(
+                        f"{rname}=`{rval.get('economic_state', 'Unknown')}` "
+                        f"(G:{rval.get('growth_score', '-')}, I:{rval.get('inflation_score', '-')}, M:{rval.get('monetary_score', '-')})"
+                    )
+            if reg_bits:
+                lines.append("- **Live Regional Assessments:** " + " | ".join(reg_bits))
+
+        macro_scalars: List[str] = []
+        dash_inds = mc.get("dashboard_indicators")
+        if isinstance(dash_inds, list):
+            for di in dash_inds:
+                if isinstance(di, dict):
+                    lbl = di.get("label") or di.get("indicator_id") or "ind"
+                    val = di.get("display_value") if di.get("display_value") not in (None, "") else di.get("value")
+                    unit = f" {di.get('unit')}" if di.get("unit") else ""
+                    reg_tag = f" [{di['region']}]" if di.get("region") else ""
+                    macro_scalars.append(f"{lbl}{reg_tag}=`{val}{unit}`")
+        ind_source = mc.get("indicators") if isinstance(mc.get("indicators"), dict) else (dash_inds if isinstance(dash_inds, dict) else mc)
+        if isinstance(ind_source, dict):
+            skip_keys = {
+                "as_of_date", "generated_at", "date", "updated_at", "evaluated_at",
+                "indicators", "dashboard_indicators", "regional_assessments", "news_feed",
+                "calendar", "history", "asset_allocation", "allocations", "focus_themes",
+                "themes", "pair_trades", "risk_scenarios", "regime", "macro_regime",
+                "overall_regime", "regime_summary", "summary", "conviction_rationale",
+                "thailand_market_stance", "key_assumptions",
+            }
+            for mk, mv in ind_source.items():
+                if mk in skip_keys:
+                    continue
+                if isinstance(mv, (int, float, str)) and not isinstance(mv, bool):
+                    macro_scalars.append(f"{mk}=`{mv}`")
+                elif isinstance(mv, dict) and mv.get("value") is not None:
+                    macro_scalars.append(f"{mk}=`{mv.get('value')}`")
+        if macro_scalars:
+            lines.append("- **Live Macro Telemetry:** " + " | ".join(macro_scalars))
+
+        allocs = mc.get("asset_allocation") or mc.get("allocations")
+        if allocs:
+            if isinstance(allocs, list):
+                alloc_str = " | ".join(
+                    f"{a.get('asset_class', a.get('name', 'Asset'))} ({a.get('region', 'Global')}): `{a.get('stance', 'N/A')}`"
+                    if isinstance(a, dict) else str(a)
+                    for a in allocs
+                )
+                lines.append(f"- **Live Asset Allocation:** {alloc_str}")
+            elif isinstance(allocs, dict):
+                lines.append(f"- **Live Asset Allocation:** `{json.dumps(allocs, ensure_ascii=False, default=str)}`")
+
+        themes = mc.get("focus_themes") or mc.get("themes")
+        if themes:
+            t_items = [
+                (t.get("theme_name") or t.get("theme") or t.get("name") or str(t)) if isinstance(t, dict) else str(t)
+                for t in themes
+            ] if isinstance(themes, list) else [str(themes)]
+            lines.append(f"- **Live Focus Themes:** {', '.join(t_items)}")
+
+        pairs = mc.get("pair_trades")
+        if pairs:
+            if isinstance(pairs, list):
+                p_items = [
+                    f"Long `{p.get('long_leg', '')}` vs Short `{p.get('short_leg', '')}` ({p.get('rationale', '')})"
+                    if isinstance(p, dict) else str(p)
+                    for p in pairs
+                ]
+                lines.append(f"- **Live Pair Trades:** {' | '.join(p_items)}")
+            else:
+                lines.append(f"- **Live Pair Trades:** `{json.dumps(pairs, ensure_ascii=False, default=str)}`")
+
+        risks = mc.get("risk_scenarios")
+        if risks:
+            lines.append(f"- **Live Risk Scenarios:** `{json.dumps(risks, ensure_ascii=False, default=str)}`")
+        if mc.get("thailand_market_stance"):
+            lines.append(f"- **Thailand Market Stance:** `{json.dumps(mc['thailand_market_stance'], ensure_ascii=False, default=str)}`")
+        if mc.get("key_assumptions"):
+            lines.append(f"- **Macro Key Assumptions:** `{json.dumps(mc['key_assumptions'], ensure_ascii=False, default=str)}`")
+
+
+def _add_daily_digest(snapshot: EquityCorpusSnapshot, lines: List[str], dg: Dict[str, Any]) -> None:
+    if isinstance(dg, dict) and dg:
+        dg_date = dg.get("digest_date") or dg.get("date") or dg.get("as_of_date") or dg.get("generated_at") or dg.get("digest_id") or "N/A"
+        dg_period = f" | {dg['period']}" if dg.get("period") else ""
+        headline = (
+            dg.get("market_mood_summary")
+            or dg.get("market_mood")
+            or dg.get("headline")
+            or dg.get("summary")
+            or dg.get("executive_summary")
+        )
+        lines.append(f"- **Live @Digest ({dg_date}{dg_period}):** {headline or 'Loaded'}")
+        if dg.get("transmission_chain"):
+            lines.append(f"  - **Transmission Chain:** {dg['transmission_chain']}")
+        if dg.get("top_portfolio_focus"):
+            lines.append(f"  - **Top Portfolio Focus:** {dg['top_portfolio_focus']}")
+        for tk in (dg.get("key_takeaways") or dg.get("highlights") or dg.get("action_items") or []):
+            if isinstance(tk, dict):
+                lines.append(f"  - {tk.get('title') or tk.get('headline') or tk.get('summary') or json.dumps(tk, default=str)}")
+            elif tk:
+                lines.append(f"  - {tk}")
+        dg_items = dg.get("items") or []
+        if isinstance(dg_items, list) and dg_items:
+            clean_tk = (snapshot.ticker or "").strip().upper()
+            sorted_items = sorted(
+                [it for it in dg_items if isinstance(it, dict)],
+                key=lambda it: (0 if clean_tk in [str(t).upper() for t in (it.get("affected_tickers") or [])] else 1),
+            )
+            for it in sorted_items:
+                hl = it.get("thai_headline") or it.get("headline") or it.get("title") or "Untitled"
+                tks = ", ".join(str(t) for t in (it.get("affected_tickers") or [])) or "Macro"
+                what = it.get("what_happened") or it.get("summary") or ""
+                imp_note = f" — {it['portfolio_impact_note']}" if it.get("portfolio_impact_note") else ""
+                meta_bits: List[str] = []
+                if it.get("source"):
+                    meta_bits.append(f"Source={it['source']}")
+                if it.get("published_at"):
+                    meta_bits.append(f"Pub={it['published_at']}")
+                if it.get("age_hours") is not None:
+                    meta_bits.append(f"Age={it['age_hours']}h")
+                if it.get("thesis_signal"):
+                    meta_bits.append(f"Signal={it['thesis_signal']}")
+                if it.get("impact_type"):
+                    meta_bits.append(f"Impact={it['impact_type']}")
+                if it.get("macro_impact_score") is not None or it.get("asset_impact_score") is not None:
+                    meta_bits.append(
+                        f"Scores=Macro:{_present(it.get('macro_impact_score'))}/Asset:{_present(it.get('asset_impact_score'))}"
+                    )
+                if it.get("link") or (isinstance(it.get("links"), list) and it["links"]):
+                    lnk = it.get("link") or it["links"][0]
+                    meta_bits.append(f"URL={lnk}")
+                meta_str = f" (`{' | '.join(meta_bits)}`)" if meta_bits else ""
+                why_str = f" | *Why It Matters:* {it['why_it_matters']}" if it.get("why_it_matters") else ""
+                lines.append(f"  - **[{tks}] {hl}:** {what}{why_str}{imp_note}{meta_str}")
+        dg_yt = dg.get("youtube_highlights") or []
+        if isinstance(dg_yt, list) and dg_yt:
+            for yh in dg_yt:
+                if isinstance(yh, dict):
+                    yt_t = yh.get("thai_title") or yh.get("title") or "Video"
+                    yt_notes = "; ".join(str(k) for k in (yh.get("key_takeaways") or []))
+                    yt_tks = ", ".join(str(t) for t in (yh.get("mentioned_tickers") or []))
+                    tks_part = f" [`{yt_tks}`]" if yt_tks else ""
+                    lines.append(f"  - **YouTube (`{yh.get('channel', 'YouTube')}`){tks_part}: {yt_t}** — {yt_notes}")
+
+
+def _add_weekly_digest(lines: List[str], wdg: Dict[str, Any]) -> None:
+    if isinstance(wdg, dict) and wdg:
+        wdg_range = (
+            f"{wdg['from_date']} -> {wdg['to_date']}"
+            if wdg.get("from_date") or wdg.get("to_date")
+            else (wdg.get("digest_date") or wdg.get("date") or wdg.get("generated_at") or wdg.get("digest_id") or "N/A")
+        )
+        wdg_summary = wdg.get("portfolio_health_summary") or wdg.get("market_mood_summary") or wdg.get("summary") or "Loaded"
+        lines.append(f"- **Live Weekly @Digest ({wdg_range}):** {wdg_summary}")
+        if wdg.get("executive_themes"):
+            lines.append(f"  - **Executive Themes:** `{json.dumps(wdg['executive_themes'], ensure_ascii=False, default=str)}`")
+        if wdg.get("consensus_narratives"):
+            lines.append(f"  - **Consensus Narratives:** `{json.dumps(wdg['consensus_narratives'], ensure_ascii=False, default=str)}`")
+        if wdg.get("contrarian_and_pitches"):
+            lines.append(f"  - **Contrarian & Pitches:** `{json.dumps(wdg['contrarian_and_pitches'], ensure_ascii=False, default=str)}`")
+        if wdg.get("week_ahead_checklist"):
+            lines.append(f"  - **Week-Ahead Checklist:** `{json.dumps(wdg['week_ahead_checklist'], ensure_ascii=False, default=str)}`")
+        if wdg.get("portfolio_matrix"):
+            lines.append(f"  - **Portfolio Matrix:** `{json.dumps(wdg['portfolio_matrix'], ensure_ascii=False, default=str)}`")
+        for it in (wdg.get("items") or []):
+            if isinstance(it, dict):
+                wtks = ", ".join(str(t) for t in (it.get("affected_tickers") or []))
+                t_prefix = f"[{wtks}] " if wtks else ""
+                w_why = f" | *Why:* {it['why_it_matters']}" if it.get("why_it_matters") else ""
+                w_sig = f" (`Signal={_present(it.get('thesis_signal'))} | Macro={_present(it.get('macro_impact_score'))} | Asset={_present(it.get('asset_impact_score'))}`)" if (it.get("thesis_signal") or it.get("macro_impact_score") is not None or it.get("asset_impact_score") is not None) else ""
+                lines.append(f"  - **{t_prefix}{it.get('thai_headline') or it.get('title', 'Item')}:** {it.get('what_happened') or it.get('summary', '')}{w_why}{w_sig}")
+        for wy in (wdg.get("youtube_highlights") or []):
+            if isinstance(wy, dict):
+                wy_notes = "; ".join(str(k) for k in (wy.get("key_takeaways") or []))
+                lines.append(f"  - **Weekly YouTube (`{wy.get('channel', 'YouTube')}`): {wy.get('thai_title') or wy.get('title', 'Video')}** — {wy_notes}")
+
+
+def _format_roundtable_parity_sections(
+    snapshot: EquityCorpusSnapshot,
+    *,
+    ccy: str,
+    analysis_date: Any,
+    macro_alignment: str,
+    macro_note: str,
+) -> List[str]:
+    """Render Guru Roundtable parity context (@Portfolio, @Essence, Live @Macro/@Digest, Drift)."""
+    lines: List[str] = []
+    po = snapshot.portfolio_overview
+    _add_portfolio_overview(lines, po)
+
+    es = snapshot.investor_essence_context
+    _add_investor_essence(lines, es)
+
     mc = snapshot.macro_context
     dg = snapshot.daily_digest
     wdg = snapshot.weekly_digest
@@ -586,210 +807,9 @@ def _format_roundtable_parity_sections(
         else:
             lines.append(section_hdr)
 
-        if isinstance(mc, dict) and mc:
-            macro_dt = (
-                mc.get("evaluated_at")
-                or mc.get("as_of_date")
-                or mc.get("generated_at")
-                or mc.get("date")
-                or mc.get("updated_at")
-                or "N/A"
-            )
-            lines.append(
-                f"- **Macro Drift Check:** Sidecar Analysis Date=`{analysis_date or 'N/A'}` (Embedded Macro Status: `{macro_alignment}` {f'— {macro_note}' if macro_note else ''}) "
-                f"vs Live `@Macro` Timestamp=`{macro_dt}`"
-            )
-            regime = mc.get("macro_regime") or mc.get("regime") or mc.get("overall_regime") or mc.get("regime_summary")
-            if isinstance(regime, dict):
-                regime = (
-                    regime.get("current_regime")
-                    or regime.get("label")
-                    or regime.get("regime")
-                    or json.dumps(regime, default=str)
-                )
-            elif not regime:
-                regime = mc.get("overall_regime")
-            if regime:
-                conv_str = f" | Conviction: `{mc.get('conviction_level')}`" if mc.get("conviction_level") else ""
-                align_str = f" | Alignment: `{mc.get('quant_narrative_alignment')}`" if mc.get('quant_narrative_alignment') else ""
-                lines.append(f"- **Live Macro Regime:** `{regime}`{conv_str}{align_str}")
-            if mc.get("summary") or mc.get("conviction_rationale"):
-                lines.append(f"- **Live Macro Summary:** {mc.get('summary') or mc.get('conviction_rationale')}")
-
-            reg_assess = mc.get("regional_assessments")
-            if isinstance(reg_assess, dict) and reg_assess:
-                reg_bits: List[str] = []
-                for rname, rval in reg_assess.items():
-                    if isinstance(rval, dict):
-                        reg_bits.append(
-                            f"{rname}=`{rval.get('economic_state', 'Unknown')}` "
-                            f"(G:{rval.get('growth_score', '-')}, I:{rval.get('inflation_score', '-')}, M:{rval.get('monetary_score', '-')})"
-                        )
-                if reg_bits:
-                    lines.append("- **Live Regional Assessments:** " + " | ".join(reg_bits))
-
-            macro_scalars: List[str] = []
-            dash_inds = mc.get("dashboard_indicators")
-            if isinstance(dash_inds, list):
-                for di in dash_inds:
-                    if isinstance(di, dict):
-                        lbl = di.get("label") or di.get("indicator_id") or "ind"
-                        val = di.get("display_value") if di.get("display_value") not in (None, "") else di.get("value")
-                        unit = f" {di.get('unit')}" if di.get("unit") else ""
-                        reg_tag = f" [{di['region']}]" if di.get("region") else ""
-                        macro_scalars.append(f"{lbl}{reg_tag}=`{val}{unit}`")
-            ind_source = mc.get("indicators") if isinstance(mc.get("indicators"), dict) else (dash_inds if isinstance(dash_inds, dict) else mc)
-            if isinstance(ind_source, dict):
-                skip_keys = {
-                    "as_of_date", "generated_at", "date", "updated_at", "evaluated_at",
-                    "indicators", "dashboard_indicators", "regional_assessments", "news_feed",
-                    "calendar", "history", "asset_allocation", "allocations", "focus_themes",
-                    "themes", "pair_trades", "risk_scenarios", "regime", "macro_regime",
-                    "overall_regime", "regime_summary", "summary", "conviction_rationale",
-                    "thailand_market_stance", "key_assumptions",
-                }
-                for mk, mv in ind_source.items():
-                    if mk in skip_keys:
-                        continue
-                    if isinstance(mv, (int, float, str)) and not isinstance(mv, bool):
-                        macro_scalars.append(f"{mk}=`{mv}`")
-                    elif isinstance(mv, dict) and mv.get("value") is not None:
-                        macro_scalars.append(f"{mk}=`{mv.get('value')}`")
-            if macro_scalars:
-                lines.append("- **Live Macro Telemetry:** " + " | ".join(macro_scalars))
-
-            allocs = mc.get("asset_allocation") or mc.get("allocations")
-            if allocs:
-                if isinstance(allocs, list):
-                    alloc_str = " | ".join(
-                        f"{a.get('asset_class', a.get('name', 'Asset'))} ({a.get('region', 'Global')}): `{a.get('stance', 'N/A')}`"
-                        if isinstance(a, dict) else str(a)
-                        for a in allocs
-                    )
-                    lines.append(f"- **Live Asset Allocation:** {alloc_str}")
-                elif isinstance(allocs, dict):
-                    lines.append(f"- **Live Asset Allocation:** `{json.dumps(allocs, ensure_ascii=False, default=str)}`")
-
-            themes = mc.get("focus_themes") or mc.get("themes")
-            if themes:
-                t_items = [
-                    (t.get("theme_name") or t.get("theme") or t.get("name") or str(t)) if isinstance(t, dict) else str(t)
-                    for t in themes
-                ] if isinstance(themes, list) else [str(themes)]
-                lines.append(f"- **Live Focus Themes:** {', '.join(t_items)}")
-
-            pairs = mc.get("pair_trades")
-            if pairs:
-                if isinstance(pairs, list):
-                    p_items = [
-                        f"Long `{p.get('long_leg', '')}` vs Short `{p.get('short_leg', '')}` ({p.get('rationale', '')})"
-                        if isinstance(p, dict) else str(p)
-                        for p in pairs
-                    ]
-                    lines.append(f"- **Live Pair Trades:** {' | '.join(p_items)}")
-                else:
-                    lines.append(f"- **Live Pair Trades:** `{json.dumps(pairs, ensure_ascii=False, default=str)}`")
-
-            risks = mc.get("risk_scenarios")
-            if risks:
-                lines.append(f"- **Live Risk Scenarios:** `{json.dumps(risks, ensure_ascii=False, default=str)}`")
-            if mc.get("thailand_market_stance"):
-                lines.append(f"- **Thailand Market Stance:** `{json.dumps(mc['thailand_market_stance'], ensure_ascii=False, default=str)}`")
-            if mc.get("key_assumptions"):
-                lines.append(f"- **Macro Key Assumptions:** `{json.dumps(mc['key_assumptions'], ensure_ascii=False, default=str)}`")
-
-        if isinstance(dg, dict) and dg:
-            dg_date = dg.get("digest_date") or dg.get("date") or dg.get("as_of_date") or dg.get("generated_at") or dg.get("digest_id") or "N/A"
-            dg_period = f" | {dg['period']}" if dg.get("period") else ""
-            headline = (
-                dg.get("market_mood_summary")
-                or dg.get("market_mood")
-                or dg.get("headline")
-                or dg.get("summary")
-                or dg.get("executive_summary")
-            )
-            lines.append(f"- **Live @Digest ({dg_date}{dg_period}):** {headline or 'Loaded'}")
-            if dg.get("transmission_chain"):
-                lines.append(f"  - **Transmission Chain:** {dg['transmission_chain']}")
-            if dg.get("top_portfolio_focus"):
-                lines.append(f"  - **Top Portfolio Focus:** {dg['top_portfolio_focus']}")
-            for tk in (dg.get("key_takeaways") or dg.get("highlights") or dg.get("action_items") or []):
-                if isinstance(tk, dict):
-                    lines.append(f"  - {tk.get('title') or tk.get('headline') or tk.get('summary') or json.dumps(tk, default=str)}")
-                elif tk:
-                    lines.append(f"  - {tk}")
-            dg_items = dg.get("items") or []
-            if isinstance(dg_items, list) and dg_items:
-                clean_tk = (snapshot.ticker or "").strip().upper()
-                sorted_items = sorted(
-                    [it for it in dg_items if isinstance(it, dict)],
-                    key=lambda it: (0 if clean_tk in [str(t).upper() for t in (it.get("affected_tickers") or [])] else 1),
-                )
-                for it in sorted_items:
-                    hl = it.get("thai_headline") or it.get("headline") or it.get("title") or "Untitled"
-                    tks = ", ".join(str(t) for t in (it.get("affected_tickers") or [])) or "Macro"
-                    what = it.get("what_happened") or it.get("summary") or ""
-                    imp_note = f" — {it['portfolio_impact_note']}" if it.get("portfolio_impact_note") else ""
-                    meta_bits: List[str] = []
-                    if it.get("source"):
-                        meta_bits.append(f"Source={it['source']}")
-                    if it.get("published_at"):
-                        meta_bits.append(f"Pub={it['published_at']}")
-                    if it.get("age_hours") is not None:
-                        meta_bits.append(f"Age={it['age_hours']}h")
-                    if it.get("thesis_signal"):
-                        meta_bits.append(f"Signal={it['thesis_signal']}")
-                    if it.get("impact_type"):
-                        meta_bits.append(f"Impact={it['impact_type']}")
-                    if it.get("macro_impact_score") is not None or it.get("asset_impact_score") is not None:
-                        meta_bits.append(
-                            f"Scores=Macro:{_present(it.get('macro_impact_score'))}/Asset:{_present(it.get('asset_impact_score'))}"
-                        )
-                    if it.get("link") or (isinstance(it.get("links"), list) and it["links"]):
-                        lnk = it.get("link") or it["links"][0]
-                        meta_bits.append(f"URL={lnk}")
-                    meta_str = f" (`{' | '.join(meta_bits)}`)" if meta_bits else ""
-                    why_str = f" | *Why It Matters:* {it['why_it_matters']}" if it.get("why_it_matters") else ""
-                    lines.append(f"  - **[{tks}] {hl}:** {what}{why_str}{imp_note}{meta_str}")
-            dg_yt = dg.get("youtube_highlights") or []
-            if isinstance(dg_yt, list) and dg_yt:
-                for yh in dg_yt:
-                    if isinstance(yh, dict):
-                        yt_t = yh.get("thai_title") or yh.get("title") or "Video"
-                        yt_notes = "; ".join(str(k) for k in (yh.get("key_takeaways") or []))
-                        yt_tks = ", ".join(str(t) for t in (yh.get("mentioned_tickers") or []))
-                        tks_part = f" [`{yt_tks}`]" if yt_tks else ""
-                        lines.append(f"  - **YouTube (`{yh.get('channel', 'YouTube')}`){tks_part}: {yt_t}** — {yt_notes}")
-
-        if isinstance(wdg, dict) and wdg:
-            wdg_range = (
-                f"{wdg['from_date']} -> {wdg['to_date']}"
-                if wdg.get("from_date") or wdg.get("to_date")
-                else (wdg.get("digest_date") or wdg.get("date") or wdg.get("generated_at") or wdg.get("digest_id") or "N/A")
-            )
-            wdg_summary = wdg.get("portfolio_health_summary") or wdg.get("market_mood_summary") or wdg.get("summary") or "Loaded"
-            lines.append(f"- **Live Weekly @Digest ({wdg_range}):** {wdg_summary}")
-            if wdg.get("executive_themes"):
-                lines.append(f"  - **Executive Themes:** `{json.dumps(wdg['executive_themes'], ensure_ascii=False, default=str)}`")
-            if wdg.get("consensus_narratives"):
-                lines.append(f"  - **Consensus Narratives:** `{json.dumps(wdg['consensus_narratives'], ensure_ascii=False, default=str)}`")
-            if wdg.get("contrarian_and_pitches"):
-                lines.append(f"  - **Contrarian & Pitches:** `{json.dumps(wdg['contrarian_and_pitches'], ensure_ascii=False, default=str)}`")
-            if wdg.get("week_ahead_checklist"):
-                lines.append(f"  - **Week-Ahead Checklist:** `{json.dumps(wdg['week_ahead_checklist'], ensure_ascii=False, default=str)}`")
-            if wdg.get("portfolio_matrix"):
-                lines.append(f"  - **Portfolio Matrix:** `{json.dumps(wdg['portfolio_matrix'], ensure_ascii=False, default=str)}`")
-            for it in (wdg.get("items") or []):
-                if isinstance(it, dict):
-                    wtks = ", ".join(str(t) for t in (it.get("affected_tickers") or []))
-                    t_prefix = f"[{wtks}] " if wtks else ""
-                    w_why = f" | *Why:* {it['why_it_matters']}" if it.get("why_it_matters") else ""
-                    w_sig = f" (`Signal={_present(it.get('thesis_signal'))} | Macro={_present(it.get('macro_impact_score'))} | Asset={_present(it.get('asset_impact_score'))}`)" if (it.get("thesis_signal") or it.get("macro_impact_score") is not None or it.get("asset_impact_score") is not None) else ""
-                    lines.append(f"  - **{t_prefix}{it.get('thai_headline') or it.get('title', 'Item')}:** {it.get('what_happened') or it.get('summary', '')}{w_why}{w_sig}")
-            for wy in (wdg.get("youtube_highlights") or []):
-                if isinstance(wy, dict):
-                    wy_notes = "; ".join(str(k) for k in (wy.get("key_takeaways") or []))
-                    lines.append(f"  - **Weekly YouTube (`{wy.get('channel', 'YouTube')}`): {wy.get('thai_title') or wy.get('title', 'Video')}** — {wy_notes}")
+        _add_macro_context(analysis_date, macro_alignment, macro_note, lines, mc)
+        _add_daily_digest(snapshot, lines, dg)
+        _add_weekly_digest(lines, wdg)
         lines.append("")
 
     if snapshot.roundtable_sessions:
@@ -1055,109 +1075,10 @@ def format_research_guide(snapshot: EquityCorpusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
-    """Part 01: Latest Executive Investment Thesis, Scorecard, and Valuation."""
-    latest = snapshot.latest_analysis or {}
-    quant = fields_of_detail(snapshot.latest_analysis)
-
-    scorecard = quant.section("deterministic_scorecard")
-    rev_dcf = quant.section("reverse_dcf_result")
-    dcf_res = quant.section("dcf_result")
-    tactical = quant.section("tactical_setup")
-    piotroski = quant.section("piotroski_breakdown")
-    kpis = quant.get("sector_kpis", {})
-    falsifiers = quant.get("thesis_falsifiers", [])
-    port_context = snapshot.portfolio_holding or latest.get("portfolio_context") or {}
-    thesis_delta = latest.get("thesis_delta") or {}
-
-    # Scorecard fields
-    action_stance = scorecard.get("action_stance", "UNKNOWN")
-    stance_reason = scorecard.get("action_stance_reason") or "N/A"
-    core_conviction = scorecard.get("core_conviction_score", "N/A")
-    biz_conviction = scorecard.get("business_conviction_score", core_conviction)
-    invest_conviction = scorecard.get("investment_conviction_score", "N/A")
-    exec_readiness = scorecard.get("execution_readiness_score", "N/A")
-    macro_alignment = scorecard.get("macro_alignment_status", "unavailable")
-    macro_effect = (
-        " (Execution Readiness held to at most 6.0)"
-        if "macro_regime_headwind:scorecard" in scorecard.get("data_quality_flags", [])
-        else ""
-    )
-    macro_note = scorecard.get("macro_alignment_note") or ""
-
-    # Pillar scores
-    pillar1_score = scorecard.get("fundamental_quality_score", "N/A")
-    pillar2_score = scorecard.get("valuation_margin_score", "N/A")
-    pillar3_score = scorecard.get("guidance_expectation_score", "N/A")
-    pillar4_score = scorecard.get("setup_readiness_score", "N/A")
-
-    # Fundamental metrics
-    roic = quant.get("roic_pct", "N/A")
-    wacc = rev_dcf.get("effective_wacc_pct", dcf_res.get("wacc_pct", "N/A"))
-    spread = _economic_spread(roic, wacc)
-    gross_margin_trend = _gross_margin_trend(rev_dcf, piotroski)
-
-    # Guidance & Revisions
-    beats, compared = eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
-    beat_freq = f"{beats}/{compared} quarters" if compared else "N/A"
-    revision_trend = (
-        f"{quant.get('eps_revision_net_30d', 'N/A')} net revisions "
-        f"(30D change: {quant.get('eps_estimate_change_30d_pct', 'N/A')}%)"
-    )
-
-    current_price = quant.get("raw_analysis_price", tactical.get("current_price", "N/A"))
-
-    # Only the reverse DCF produces a 12-month target; the generic DCF base case is a value today.
-    base_scenario = dcf_res.get("scenarios", {}).get("base") or {}
-    target_intrinsic = _present(rev_dcf.get("intrinsic_value_today", base_scenario.get("target_price")))
-    target_12m = rev_dcf.get("target_price_12m", "N/A")
-    upside_is_12m = rev_dcf.get("upside_12m_pct") is not None
-    upside_pct = _present(rev_dcf.get("upside_12m_pct", base_scenario.get("upside_pct")))
-    implied_growth = rev_dcf.get("market_implied_growth_pct", "N/A")
-    implied_margin = rev_dcf.get("market_implied_margin_pct", "N/A")
-    terminal_growth = rev_dcf.get("terminal_growth_pct", rev_dcf.get("fixed_parameters", {}).get("terminal_growth_pct", "N/A"))
-    cons = snapshot.consensus or {}
-    ac = snapshot.analyst_context or {}
-    consensus_price = _present(rev_dcf.get("consensus_target_price", _pick(cons, "target_mean", default=ac.get("target_mean"))))
-    consensus_low = _present(rev_dcf.get("consensus_target_low", _pick(cons, "target_low", default=ac.get("target_low"))))
-    consensus_high = _present(rev_dcf.get("consensus_target_high", _pick(cons, "target_high", default=ac.get("target_high"))))
-    analyst_count = _present(rev_dcf.get("analyst_count", _pick(cons, "num_analysts", default=ac.get("num_analysts"))))
-    sent_ctx = latest.get("sentiment_context") if has_sentiment(latest.get("sentiment_context")) else {}
-
-    guidance_ctx = quant.section("earnings_guidance_context")
-    waterfall = quant.get("composite_score_waterfall", {})
-    exec_breakdown = scorecard.get("execution_score_breakdown", {})
-    ccy = _currency_prefix(snapshot)
-
-    lines = [
-        f"# {snapshot.ticker} Latest Equity Investment Thesis & Scorecard",
-        "",
-        f"- **Company Name:** {latest.get('company_name') or snapshot.ticker}",
-        f"- **Analysis Date:** {latest.get('analysis_date', 'N/A')}",
-        f"- **Evaluated At (UTC):** {latest.get('evaluated_at') or 'N/A'}",
-        f"- **Generated By:** `{latest.get('generated_by', 'equity_intel')}`",
-    ]
-    sidecar_age = _compute_sidecar_age_days(latest, snapshot.snapshot_at)
-    if sidecar_age is not None and sidecar_age > 14:
-        lines.append(
-            f"- ⚠️ **Stale Sidecar Warning:** Analysis is `{sidecar_age}` days old (> 14 days); underlying price, thesis, or macro regime may have shifted."
-        )
-    lines.extend([
-        "",
-        "---",
-        "",
-        "## 1. Executive Action Stance & 4-Pillar Scorecard",
-        f"- **Action Stance:** `{action_stance}` (Mode: `{scorecard.get('stance_mode', 'N/A')}`)",
-        f"- **Stance Reason:** {stance_reason}",
-        f"- **Core Business Conviction:** `{biz_conviction} / 10`",
-        f"- **Investment Conviction:** `{invest_conviction} / 10`",
-        f"- **Execution Readiness:** `{exec_readiness} / 10`",
-        f"- **Macro Alignment:** `{macro_alignment}`{macro_effect}",
-    ])
-    if macro_note:
-        lines.append(f"  - *Note:* {macro_note}")
-
-    # System composite, factor scores, coverage, scale & quality flags
+def _add_quant_summary(
+    latest: Dict[str, Any], quant: Fields, scorecard: Dict[str, Any], sent_ctx: Dict[str, Any], waterfall: Any,
+    ccy: str, lines: List[str],
+) -> None:
     if quant or scorecard:
         lines.extend([
             "",
@@ -1191,14 +1112,10 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
         if quant.get("dcf_discrepancy_warning"):
             lines.append(f"- ⚠️ **DCF Discrepancy Warning:** {quant['dcf_discrepancy_warning']}")
 
-    lines.extend([
-        "",
-        "### 4-Pillar Score Breakdown",
-        f"1. **Fundamental Quality (Pillar 1):** `{pillar1_score} / 100`",
-        f"   - Piotroski F-Score: `{f_score_text(piotroski)}`",
-        f"   - ROIC: `{roic}%` (WACC: `{wacc}%` | Spread: `{spread}%`)",
-        f"   - Gross Margin Trend YoY: `{gross_margin_trend}`",
-    ])
+
+def _add_margins_and_credit(
+    quant: Fields, rev_dcf: Dict[str, Any], dcf_res: Dict[str, Any], lines: List[str],
+) -> None:
     gaap_m = _gaap_margin_line(quant)
     non_gaap_m = _margin_line("Non-GAAP Operating Margin", quant.section("non_gaap_operating_margin"))
     if gaap_m or non_gaap_m:
@@ -1219,24 +1136,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             f"Benchmark Cost of Debt: `{credit_src.get('benchmark_cost_of_debt_pct', 'N/A')}%`)"
         )
 
-    pe_part = f" | P/E: `{quant.get('pe_ratio')}x`" if quant.get("pe_ratio") is not None else ""
-    lines.extend([
-        f"2. **Valuation Attractiveness (Pillar 2):** `{pillar2_score} / 100`",
-        f"   - Sector Adjusted Value Score: `{quant.get('peer_relative_score', 'N/A')} / 100`"
-        + (f" (Peer Sector: `{quant.get('peer_sector', 'N/A')}`, Peers: `{quant.get('peer_count', 'N/A')}`, P/E vs Peer Median: `{quant.get('pe_vs_peer_avg_pct', 'N/A')}%`{pe_part})" if quant.get("peer_sector") or quant.get("pe_vs_peer_avg_pct") is not None or pe_part else ""),
-        f"   - Net Shareholder Yield: `{quant.get('net_shareholder_yield_pct', 'N/A')}%` (Buyback: `{quant.get('net_buyback_yield_pct', 'N/A')}%` | Div: `{quant.get('dividend_yield_pct', 'N/A')}%` | FCF Yield: `{quant.get('fcf_yield_pct', 'N/A')}%`)",
-    ])
-    if quant.get("price_percentile_5y") is not None or quant.get("price_zscore_5y") is not None:
-        lines.append(
-            f"   - 5Y Price Context: `{quant.get('price_percentile_5y', 'N/A')}` percentile (Z-Score: `{quant.get('price_zscore_5y', 'N/A')}`)"
-        )
 
-    lines.extend([
-        f"3. **Guidance & Market Expectations (Pillar 3):** `{pillar3_score} / 100`"
-        + (f" (Analyst Expectations: `{_present(scorecard.get('analyst_expectations_score'))}` | Management Guidance: `{_present(scorecard.get('management_guidance_score'))}`)" if scorecard.get("analyst_expectations_score") is not None or scorecard.get("management_guidance_score") is not None else ""),
-        f"   - Earnings Beat Frequency: `{beat_freq}` | Earnings Momentum Score: `{quant.get('earnings_momentum_score', 'N/A')}`",
-        f"   - Guidance Revision Trend: `{revision_trend}`",
-    ])
+def _add_guidance(snapshot: EquityCorpusSnapshot, guidance_ctx: Dict[str, Any], ccy: str, lines: List[str]) -> None:
     if guidance_ctx:
         lines.append(
             f"   - **Earnings Call Guidance ({guidance_ctx.get('latest_fiscal_period') or guidance_ctx.get('fiscal_quarter', 'N/A')}):** "
@@ -1290,6 +1191,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             for q_txt in (vault_guidance.get("key_executive_quotes") or vault_guidance.get("guidance_quotes") or []):
                 lines.append(f"     - *Exec Quote:* \"{q_txt}\"")
 
+
+def _add_setup(tactical: Dict[str, Any], pillar4_score: Any, exec_breakdown: Any, ccy: str, lines: List[str]) -> None:
     lines.extend([
         f"4. **Execution & Technical Momentum (Pillar 4):** `{pillar4_score} / 100`",
         f"   - Market Stage: `{tactical.get('price_stage', 'N/A')}`",
@@ -1306,6 +1209,28 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     if exec_breakdown:
         lines.append(f"   - Execution Score Breakdown: `{json.dumps(exec_breakdown, default=str)}`")
 
+
+def _add_price_targets(
+    snapshot: EquityCorpusSnapshot, quant: Fields, rev_dcf: Dict[str, Any], dcf_res: Dict[str, Any],
+    tactical: Dict[str, Any], wacc: Any, ccy: str, lines: List[str],
+) -> None:
+    current_price = quant.get("raw_analysis_price", tactical.get("current_price", "N/A"))
+
+    # Only the reverse DCF produces a 12-month target; the generic DCF base case is a value today.
+    base_scenario = dcf_res.get("scenarios", {}).get("base") or {}
+    target_intrinsic = _present(rev_dcf.get("intrinsic_value_today", base_scenario.get("target_price")))
+    target_12m = rev_dcf.get("target_price_12m", "N/A")
+    upside_is_12m = rev_dcf.get("upside_12m_pct") is not None
+    upside_pct = _present(rev_dcf.get("upside_12m_pct", base_scenario.get("upside_pct")))
+    implied_growth = rev_dcf.get("market_implied_growth_pct", "N/A")
+    implied_margin = rev_dcf.get("market_implied_margin_pct", "N/A")
+    terminal_growth = rev_dcf.get("terminal_growth_pct", rev_dcf.get("fixed_parameters", {}).get("terminal_growth_pct", "N/A"))
+    cons = snapshot.consensus or {}
+    ac = snapshot.analyst_context or {}
+    consensus_price = _present(rev_dcf.get("consensus_target_price", _pick(cons, "target_mean", default=ac.get("target_mean"))))
+    consensus_low = _present(rev_dcf.get("consensus_target_low", _pick(cons, "target_low", default=ac.get("target_low"))))
+    consensus_high = _present(rev_dcf.get("consensus_target_high", _pick(cons, "target_high", default=ac.get("target_high"))))
+    analyst_count = _present(rev_dcf.get("analyst_count", _pick(cons, "num_analysts", default=ac.get("num_analysts"))))
     lines.extend([
         "",
         "---",
@@ -1326,7 +1251,10 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             f"(Range: `{ccy}{consensus_low}` - `{ccy}{consensus_high}`, Analysts: `{analyst_count}`)"
         )
 
-    # Deeper Reverse DCF details (MoS, PV breakdown, Exit Multiple, Archetype, Sanity Audit, Sensitivity)
+
+def _add_reverse_dcf(
+    quant: Fields, rev_dcf: Dict[str, Any], dcf_res: Dict[str, Any], wacc: Any, ccy: str, lines: List[str],
+) -> None:
     if rev_dcf:
         net_name, net_size = net_position(rev_dcf.get("net_cash_debt"))
         lines.extend([
@@ -1369,7 +1297,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 f"+100bps: `{_fmt_num(sens.get('macro_yield_shock_100bps_delta'), prefix=ccy)}`)"
             )
 
-    # Forward DCF Bear / Base / Bull scenarios
+
+def _add_forward_dcf(dcf_res: Dict[str, Any], wacc: Any, ccy: str, lines: List[str]) -> None:
     if dcf_res:
         scenarios = dcf_res.get("scenarios", {})
         if scenarios or dcf_res.get("valuation_verdict"):
@@ -1393,8 +1322,9 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 lines.append(
                     f"- **Forward Sanity Audit:** Reliability=`{fwd_audit.get('model_reliability_tier', 'N/A')}` | Warnings: `{fwd_audit.get('sanity_warnings', [])}`"
                 )
-    lines.append("")
 
+
+def _add_sector_kpis(quant: Fields, kpis: Any, lines: List[str]) -> None:
     if kpis:
         sector_label = kpis.get("sector_name") or kpis.get("sector") or quant.get("peer_sector", "N/A")
         lines.extend([
@@ -1422,6 +1352,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                     lines.append(f"- **{k.replace('_', ' ').title()}:** `{v}`")
         lines.append("")
 
+
+def _add_position(snapshot: EquityCorpusSnapshot, port_context: Any, ccy: str, lines: List[str]) -> None:
     if port_context or snapshot.holding_advisory or snapshot.watchlist_item:
         lines.extend([
             "---",
@@ -1496,6 +1428,11 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
                 lines.append(f"  - *Watchlist Notes:* {wl['notes']}")
         lines.append("")
 
+
+def _add_thesis(
+    snapshot: EquityCorpusSnapshot, falsifiers: Any, thesis_delta: Dict[str, Any], action_stance: Any,
+    lines: List[str],
+) -> None:
     if thesis_delta:
         lines.extend([
             "---",
@@ -1529,6 +1466,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             lines.extend(_format_pending_exceptions_lines(snapshot.thesis_pending_exceptions))
         lines.append("")
 
+
+def _add_narrative(latest: Dict[str, Any], sent_ctx: Dict[str, Any], lines: List[str]) -> None:
     lines.extend([
         "---",
         "",
@@ -1553,6 +1492,139 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
             for it in items:
                 lines.append(f"- {it}" if isinstance(it, str) else f"- {json.dumps(it, default=str)}")
             lines.append("")
+
+
+def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
+    """Part 01: Latest Executive Investment Thesis, Scorecard, and Valuation."""
+    latest = snapshot.latest_analysis or {}
+    quant = fields_of_detail(snapshot.latest_analysis)
+
+    scorecard = quant.section("deterministic_scorecard")
+    rev_dcf = quant.section("reverse_dcf_result")
+    dcf_res = quant.section("dcf_result")
+    tactical = quant.section("tactical_setup")
+    piotroski = quant.section("piotroski_breakdown")
+    kpis = quant.get("sector_kpis", {})
+    falsifiers = quant.get("thesis_falsifiers", [])
+    port_context = snapshot.portfolio_holding or latest.get("portfolio_context") or {}
+    thesis_delta = latest.get("thesis_delta") or {}
+
+    # Scorecard fields
+    action_stance = scorecard.get("action_stance", "UNKNOWN")
+    stance_reason = scorecard.get("action_stance_reason") or "N/A"
+    core_conviction = scorecard.get("core_conviction_score", "N/A")
+    biz_conviction = scorecard.get("business_conviction_score", core_conviction)
+    invest_conviction = scorecard.get("investment_conviction_score", "N/A")
+    exec_readiness = scorecard.get("execution_readiness_score", "N/A")
+    macro_alignment = scorecard.get("macro_alignment_status", "unavailable")
+    macro_effect = (
+        " (Execution Readiness held to at most 6.0)"
+        if "macro_regime_headwind:scorecard" in scorecard.get("data_quality_flags", [])
+        else ""
+    )
+    macro_note = scorecard.get("macro_alignment_note") or ""
+
+    # Pillar scores
+    pillar1_score = scorecard.get("fundamental_quality_score", "N/A")
+    pillar2_score = scorecard.get("valuation_margin_score", "N/A")
+    pillar3_score = scorecard.get("guidance_expectation_score", "N/A")
+    pillar4_score = scorecard.get("setup_readiness_score", "N/A")
+
+    # Fundamental metrics
+    roic = quant.get("roic_pct", "N/A")
+    wacc = rev_dcf.get("effective_wacc_pct", dcf_res.get("wacc_pct", "N/A"))
+    spread = _economic_spread(roic, wacc)
+    gross_margin_trend = _gross_margin_trend(rev_dcf, piotroski)
+
+    # Guidance & Revisions
+    beats, compared = eps_beats((snapshot.analyst_context or {}).get("earnings_history"))
+    beat_freq = f"{beats}/{compared} quarters" if compared else "N/A"
+    revision_trend = (
+        f"{quant.get('eps_revision_net_30d', 'N/A')} net revisions "
+        f"(30D change: {quant.get('eps_estimate_change_30d_pct', 'N/A')}%)"
+    )
+
+    sent_ctx = latest.get("sentiment_context") if has_sentiment(latest.get("sentiment_context")) else {}
+
+    guidance_ctx = quant.section("earnings_guidance_context")
+    waterfall = quant.get("composite_score_waterfall", {})
+    exec_breakdown = scorecard.get("execution_score_breakdown", {})
+    ccy = _currency_prefix(snapshot)
+
+    lines = [
+        f"# {snapshot.ticker} Latest Equity Investment Thesis & Scorecard",
+        "",
+        f"- **Company Name:** {latest.get('company_name') or snapshot.ticker}",
+        f"- **Analysis Date:** {latest.get('analysis_date', 'N/A')}",
+        f"- **Evaluated At (UTC):** {latest.get('evaluated_at') or 'N/A'}",
+        f"- **Generated By:** `{latest.get('generated_by', 'equity_intel')}`",
+    ]
+    sidecar_age = _compute_sidecar_age_days(latest, snapshot.snapshot_at)
+    if sidecar_age is not None and sidecar_age > 14:
+        lines.append(
+            f"- ⚠️ **Stale Sidecar Warning:** Analysis is `{sidecar_age}` days old (> 14 days); underlying price, thesis, or macro regime may have shifted."
+        )
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 1. Executive Action Stance & 4-Pillar Scorecard",
+        f"- **Action Stance:** `{action_stance}` (Mode: `{scorecard.get('stance_mode', 'N/A')}`)",
+        f"- **Stance Reason:** {stance_reason}",
+        f"- **Core Business Conviction:** `{biz_conviction} / 10`",
+        f"- **Investment Conviction:** `{invest_conviction} / 10`",
+        f"- **Execution Readiness:** `{exec_readiness} / 10`",
+        f"- **Macro Alignment:** `{macro_alignment}`{macro_effect}",
+    ])
+    if macro_note:
+        lines.append(f"  - *Note:* {macro_note}")
+
+    # System composite, factor scores, coverage, scale & quality flags
+    _add_quant_summary(latest, quant, scorecard, sent_ctx, waterfall, ccy, lines)
+
+    lines.extend([
+        "",
+        "### 4-Pillar Score Breakdown",
+        f"1. **Fundamental Quality (Pillar 1):** `{pillar1_score} / 100`",
+        f"   - Piotroski F-Score: `{f_score_text(piotroski)}`",
+        f"   - ROIC: `{roic}%` (WACC: `{wacc}%` | Spread: `{spread}%`)",
+        f"   - Gross Margin Trend YoY: `{gross_margin_trend}`",
+    ])
+    _add_margins_and_credit(quant, rev_dcf, dcf_res, lines)
+
+    pe_part = f" | P/E: `{quant.get('pe_ratio')}x`" if quant.get("pe_ratio") is not None else ""
+    lines.extend([
+        f"2. **Valuation Attractiveness (Pillar 2):** `{pillar2_score} / 100`",
+        f"   - Sector Adjusted Value Score: `{quant.get('peer_relative_score', 'N/A')} / 100`"
+        + (f" (Peer Sector: `{quant.get('peer_sector', 'N/A')}`, Peers: `{quant.get('peer_count', 'N/A')}`, P/E vs Peer Median: `{quant.get('pe_vs_peer_avg_pct', 'N/A')}%`{pe_part})" if quant.get("peer_sector") or quant.get("pe_vs_peer_avg_pct") is not None or pe_part else ""),
+        f"   - Net Shareholder Yield: `{quant.get('net_shareholder_yield_pct', 'N/A')}%` (Buyback: `{quant.get('net_buyback_yield_pct', 'N/A')}%` | Div: `{quant.get('dividend_yield_pct', 'N/A')}%` | FCF Yield: `{quant.get('fcf_yield_pct', 'N/A')}%`)",
+    ])
+    if quant.get("price_percentile_5y") is not None or quant.get("price_zscore_5y") is not None:
+        lines.append(
+            f"   - 5Y Price Context: `{quant.get('price_percentile_5y', 'N/A')}` percentile (Z-Score: `{quant.get('price_zscore_5y', 'N/A')}`)"
+        )
+
+    lines.extend([
+        f"3. **Guidance & Market Expectations (Pillar 3):** `{pillar3_score} / 100`"
+        + (f" (Analyst Expectations: `{_present(scorecard.get('analyst_expectations_score'))}` | Management Guidance: `{_present(scorecard.get('management_guidance_score'))}`)" if scorecard.get("analyst_expectations_score") is not None or scorecard.get("management_guidance_score") is not None else ""),
+        f"   - Earnings Beat Frequency: `{beat_freq}` | Earnings Momentum Score: `{quant.get('earnings_momentum_score', 'N/A')}`",
+        f"   - Guidance Revision Trend: `{revision_trend}`",
+    ])
+    _add_guidance(snapshot, guidance_ctx, ccy, lines)
+    _add_setup(tactical, pillar4_score, exec_breakdown, ccy, lines)
+    _add_price_targets(snapshot, quant, rev_dcf, dcf_res, tactical, wacc, ccy, lines)
+
+    # Deeper Reverse DCF details (MoS, PV breakdown, Exit Multiple, Archetype, Sanity Audit, Sensitivity)
+    _add_reverse_dcf(quant, rev_dcf, dcf_res, wacc, ccy, lines)
+
+    # Forward DCF Bear / Base / Bull scenarios
+    _add_forward_dcf(dcf_res, wacc, ccy, lines)
+    lines.append("")
+
+    _add_sector_kpis(quant, kpis, lines)
+    _add_position(snapshot, port_context, ccy, lines)
+    _add_thesis(snapshot, falsifiers, thesis_delta, action_stance, lines)
+    _add_narrative(latest, sent_ctx, lines)
 
     if isinstance(snapshot.position_review, dict) and snapshot.position_review:
         lines.extend(_format_position_review_lines(snapshot.position_review, ccy=ccy))
@@ -2204,21 +2276,9 @@ def format_news_and_references(snapshot: EquityCorpusSnapshot) -> str:
     return "\n".join(lines)
 
 
-def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
-    """Part 07: Market Derivatives, Options & Consensus."""
-    lines = [
-        f"# {snapshot.ticker} Derivatives & Consensus Telemetry",
-        "",
-    ]
-
-    cons = snapshot.consensus or {}
-    opt = snapshot.options_chain or {}
-    mp = snapshot.max_pain or {}
-    pcr = snapshot.put_call_ratios or {}
-    rev_dcf = fields_of_detail(snapshot.latest_analysis).section("reverse_dcf_result")
-    ccy = _currency_prefix(snapshot)
-
-    # 1. Consensus Resolution & Upcoming/Surprise Earnings
+def _add_consensus(
+    snapshot: EquityCorpusSnapshot, lines: List[str], cons: Dict[str, Any], rev_dcf: Dict[str, Any], ccy: str,
+) -> None:
     ratings_raw = cons.get("ratings")
     consensus_stance = "N/A"
     analyst_count = "N/A"
@@ -2291,6 +2351,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                     )
         lines.append("")
 
+
+def _add_max_pain(lines: List[str], mp: Dict[str, Any], pcr: Dict[str, Any], ccy: str) -> None:
     if mp or pcr:
         mp_strike = mp.get("strike") if mp.get("strike") is not None else mp.get("max_pain_strike", "N/A")
         call_oi = pcr.get("call_open_interest") if pcr.get("call_open_interest") is not None else mp.get("total_call_oi")
@@ -2334,6 +2396,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                 )
         lines.append("")
 
+
+def _add_options_chain(lines: List[str], opt: Dict[str, Any], ccy: str) -> None:
     if opt:
         contracts = opt.get("contracts") if isinstance(opt.get("contracts"), list) else []
         expiries = sorted(
@@ -2413,6 +2477,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                     )
                 lines.append("")
 
+
+def _add_analyst_history(snapshot: EquityCorpusSnapshot, lines: List[str], ccy: str) -> None:
     ac = snapshot.analyst_context or {}
     e_hist = ac.get("earnings_history") or []
     if ac:
@@ -2456,6 +2522,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                     )
         lines.append("")
 
+
+def _add_short_volume(snapshot: EquityCorpusSnapshot, lines: List[str]) -> None:
     if snapshot.finra_shortvol and isinstance(snapshot.finra_shortvol, dict):
         sv = snapshot.finra_shortvol
         sv_date = _present(_pick(sv, "report_date", "trade_date"))
@@ -2479,6 +2547,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
             "",
         ])
 
+
+def _add_estimate_records(snapshot: EquityCorpusSnapshot, lines: List[str]) -> None:
     if snapshot.estimate_records:
         lines.extend([
             "## 6. Institutional Estimate Revisions Ledger",
@@ -2499,6 +2569,8 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                 )
         lines.append("")
 
+
+def _add_catalysts(snapshot: EquityCorpusSnapshot, lines: List[str]) -> None:
     if snapshot.catalyst_ledger and isinstance(snapshot.catalyst_ledger, dict):
         cats = snapshot.catalyst_ledger.get("catalysts") or []
         asses = snapshot.catalyst_ledger.get("assessments") or []
@@ -2526,6 +2598,30 @@ def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
                         f"- **Assessment (`{a.get('catalyst_id', '')}` by `{_present(a.get('reviewer_subject_id'))}` @ `{a.get('recorded_at_utc', '')}`):** {a.get('assessment_text', '')}{a_payload}"
                     )
             lines.append("")
+
+
+def format_market_derivatives(snapshot: EquityCorpusSnapshot) -> str:
+    """Part 07: Market Derivatives, Options & Consensus."""
+    lines = [
+        f"# {snapshot.ticker} Derivatives & Consensus Telemetry",
+        "",
+    ]
+
+    cons = snapshot.consensus or {}
+    opt = snapshot.options_chain or {}
+    mp = snapshot.max_pain or {}
+    pcr = snapshot.put_call_ratios or {}
+    rev_dcf = fields_of_detail(snapshot.latest_analysis).section("reverse_dcf_result")
+    ccy = _currency_prefix(snapshot)
+
+    # 1. Consensus Resolution & Upcoming/Surprise Earnings
+    _add_consensus(snapshot, lines, cons, rev_dcf, ccy)
+    _add_max_pain(lines, mp, pcr, ccy)
+    _add_options_chain(lines, opt, ccy)
+    _add_analyst_history(snapshot, lines, ccy)
+    _add_short_volume(snapshot, lines)
+    _add_estimate_records(snapshot, lines)
+    _add_catalysts(snapshot, lines)
 
     if len(lines) <= 2:
         lines.append("No market derivatives or consensus records available.")

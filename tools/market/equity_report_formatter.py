@@ -4,11 +4,11 @@ Python เขียนตัวเลขทั้งหมดจาก quant_sig
 ในขั้นตอนนี้เลย มีแค่ narrative_analysis/base_case_summary ที่เป็น text จาก LLM
 """
 from datetime import datetime
-from typing import Optional
+from typing import Any, List, Optional
 
 from core.datetime_utils import thai_day
 from core.equity_analytics.bank_value_text import bank_value_lines
-from schemas.micro_quant_schemas import MicroQuantOutput, has_sentiment
+from schemas.micro_quant_schemas import MicroQuantOutput, QuantSignals, has_sentiment
 from .core import _fmt_large
 from .equity_flag_registry import EquityFlagCategory, categorize_equity_flag
 
@@ -766,52 +766,7 @@ def _translate_flag(raw: str) -> str:
     return f"- **{raw.replace('_', ' ')}** (`{raw}`)"
 
 
-def format_equity_analysis_report(output: MicroQuantOutput) -> str:
-    """Build markdown report จาก MicroQuantOutput — ตัวเลขทั้งหมดมาจาก quant_signals โดยตรง (Python)"""
-    today = output.analysis_date
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    q = output.quant_signals
-    s = output.sentiment_context
-    display_name = f"{q.company_name} ({output.ticker})" if q.company_name else output.ticker
-
-    benchmark_label = (getattr(q, "metric_basis", None) or {}).get("beta_benchmark") or (
-        "^SET.BK" if output.market == "TH" else "^GSPC"
-    )
-    currency_label = "THB" if output.market == "TH" else "USD"
-    cur = "฿" if output.market == "TH" else "$"  # price-level figures are in the listing currency
-
-    lines = [
-        "---",
-        "schema_version: 2",
-        f"title: {output.ticker} Equity Analysis {today}",
-        "entity_type: equity_analysis",
-        f"ticker: {output.ticker}",
-        f"market: {output.market}",
-        f"date: {today}",
-        f"last_updated: {now}",
-        f"generated_by: {output.generated_by}",
-        f"tags: [stock_analysis, {output.ticker.lower()}, market_{output.market.lower()}, equity_quant]",
-        "---\n",
-        f"# 📊 บทวิเคราะห์เชิงปริมาณ: {display_name} ({output.market}) — {today}\n",
-    ]
-
-    if q.atomic_market_snapshot:
-        snap = q.atomic_market_snapshot
-        lines.extend([
-            f"> **Analysis Price:** **{cur}{_fmt(snap.analysis_price)}** (as of {snap.analysis_price_as_of}, Source: `{snap.price_source}` | Sync: `{snap.price_sync_status}`)",
-            f"> **Market Cap:** {_fmt_large(snap.market_cap, currency_label)} | **Shares Outstanding:** {_fmt_large(snap.shares_outstanding, '')}",
-        ])
-        if snap.price_sync_status == "quote_ohlcv_mismatch":
-            lines.append(f"> ⚠️ **Price Synchronization Warning:** Live quote mismatch detected. Analysis strictly bound to EOD unadjusted Close ({cur}{snap.latest_ohlcv_close:.2f} as of {snap.latest_ohlcv_date}).")
-    if has_sentiment(s):
-        lines.append(f"> **Market Sentiment:** {_SENTIMENT_LABELS.get(s.market_sentiment, s.market_sentiment)}")
-    lines.extend([
-        f"> **ประเมินเมื่อ (Evaluated At):** {q.evaluated_at}\n",
-    ])
-
-    # -------------------------------------------------------------
-    # 🏆 Institutional 4-Pillar Scorecard & Action Stance
-    # -------------------------------------------------------------
+def _add_scorecard(q: QuantSignals, lines: List[str]) -> None:
     if q.deterministic_scorecard:
         sc = q.deterministic_scorecard
         usable_cov = getattr(sc, "usable_coverage_pct", sc.coverage_pct)
@@ -845,9 +800,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
                 lines.append(f"- **Macro Guidance:** {note_str}")
             lines.append("")
 
-    # -------------------------------------------------------------
-    # 💼 Portfolio Position & Sizing Context
-    # -------------------------------------------------------------
+
+def _add_position_and_changes(output: MicroQuantOutput, cur: str, lines: List[str]) -> None:
     if output.portfolio_context:
         pc = output.portfolio_context
         held_icon = "🟢 ถือครองอยู่" if pc.is_held else "⚪ ยังไม่มีในพอร์ต"
@@ -884,52 +838,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
                 lines.append(f"  - 🔴 {b}")
         lines.append("")
 
-    if q.dcf_discrepancy_warning:
-        lines.extend([
-            f"> ⚠️ **คำเตือน Valuation Discrepancy:** {q.dcf_discrepancy_warning}\n",
-        ])
 
-    lines.extend([
-        f"## 🏆 Composite Score: {_fmt(q.composite_score)} / 100\n",
-        "> Weighted: Value 25% + Quality 25% + Growth 25% + Momentum 15% + Dividend 10%\n",
-        "## 🔢 Quant Signals (Deterministic — คำนวณจาก Python ล้วน)\n",
-        "| Metric | Value | หมายเหตุ |",
-        "|---|---|---|",
-        f"| **Value Score** | {_fmt(q.value_score)} | 0-100, ยิ่งสูงยิ่งถูก (Valuation) |",
-        f"| **Quality Score** | {_fmt(q.quality_score)} | 0-100, ยิ่งสูงยิ่งมีคุณภาพกิจการดี |",
-        f"| **Growth Score** | {_fmt(q.growth_score)} | 0-100, จาก Revenue/Net Income Growth YoY |",
-        f"| **Momentum Score** | {_fmt(q.momentum_score)} | 0-100, วัดความแรงขาขึ้นเชิงเทคนิค |",
-        f"| **Dividend Score** | {_fmt(q.dividend_score)} | 0-100 |",
-        f"| **Beta** | {_fmt(q.beta)} | เทียบ {benchmark_label} |",
-        f"| **Volatility (Annualized)** | {_fmt(q.volatility_pct)}% | |",
-        f"| **Max Drawdown** | {_fmt(q.mdd_pct)}% | |",
-        f"| **Price Percentile (5Y)** | {_fmt(q.price_percentile_5y)}{'%' if q.price_percentile_5y is not None else ''} | เทียบการกระจายราคา 5 ปี |",
-        f"| **Price Z-Score (5Y)** | {_fmt(q.price_zscore_5y)} | |",
-        "",
-        "### 🎯 Price Target Outlook (Consensus)\n",
-        f"- Consensus Target Upside (mean): {_fmt(q.upside_pct)}%",
-        f"- Target Downside: {_fmt(q.downside_pct)}%",
-    ])
-    ref_price = q.raw_analysis_price or (q.atomic_market_snapshot.analysis_price if q.atomic_market_snapshot else None)
-    if q.reverse_dcf_result and getattr(q.reverse_dcf_result, "consensus_target_price", None) is not None:
-        rd_cons = q.reverse_dcf_result
-        cons_mean = rd_cons.consensus_target_price
-        cons_upside_str = ""
-        if ref_price and ref_price > 0:
-            cons_upside_pct = round(((cons_mean - ref_price) / ref_price) * 100.0, 1)
-            cons_upside_str = f" (Upside: {cons_upside_pct:+.1f}%)"
-        range_parts = []
-        if getattr(rd_cons, "consensus_target_low", None) is not None and getattr(rd_cons, "consensus_target_high", None) is not None:
-            range_parts.append(f"Range: {cur}{rd_cons.consensus_target_low:,.2f} - {cur}{rd_cons.consensus_target_high:,.2f}")
-        if getattr(rd_cons, "analyst_count", None):
-            range_parts.append(f"{rd_cons.analyst_count} analysts")
-        meta_str = f" | {' | '.join(range_parts)}" if range_parts else ""
-        lines.append(f"- **Consensus Target Mean:** **{cur}{cons_mean:,.2f}**{cons_upside_str}{meta_str}")
-    lines.append("")
-
-    # -------------------------------------------------------------
-    # 🩺 Piotroski F-Score Breakdown
-    # -------------------------------------------------------------
+def _add_piotroski(q: QuantSignals, lines: List[str]) -> None:
     if q.piotroski_breakdown:
         p = q.piotroski_breakdown
         lines.extend([
@@ -942,9 +852,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             "",
         ])
 
-    # -------------------------------------------------------------
-    # 🎯 5-Year Explicit DCF & Reverse DCF
-    # -------------------------------------------------------------
+
+def _add_reverse_dcf(q: QuantSignals, currency_label: str, cur: str, lines: List[str], ref_price: Any) -> None:
     if q.reverse_dcf_result:
         rd = q.reverse_dcf_result
         ebit_label = "Audited EBIT Margin" if rd.ebit_margin_source_tier == "filing_authoritative" else "Reported EBIT Margin"
@@ -1008,9 +917,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             "",
         ])
 
-    # -------------------------------------------------------------
-    # 📊 Tactical Setup & S/R Plan
-    # -------------------------------------------------------------
+
+def _add_setup_insiders_falsifiers(q: QuantSignals, cur: str, lines: List[str]) -> None:
     if q.tactical_setup:
         ts = q.tactical_setup
         bz_rr_str = f"{_fmt(ts.buy_zone_rr_min)} - {_fmt(ts.buy_zone_rr_max)} : 1" if (ts.buy_zone_rr_min is not None and ts.buy_zone_rr_max is not None) else "N/A"
@@ -1059,9 +967,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             lines.append(f"| `{tf.falsifier_id}` | {tf.metric_name}: {tf.condition} | {th_str} | {ref_str} | {tf.narrative_explanation} |")
         lines.append("")
 
-    # -------------------------------------------------------------
-    # 🏭 Sector-Specific Operating KPIs
-    # -------------------------------------------------------------
+
+def _add_sector_kpis(q: QuantSignals, lines: List[str]) -> None:
     if q.sector_kpis:
         kpis_list = (
             q.sector_kpis.get("kpis", [])
@@ -1088,6 +995,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
                 lines.append(f"| **{name}** | {val_str} | {ref_val} |")
             lines.append("")
 
+
+def _add_figures_and_estimates(q: QuantSignals, currency_label: str, lines: List[str]) -> None:
     lines.extend([
         "### 📈 Growth Signals\n",
         f"- Revenue Growth YoY: {_fmt(q.revenue_growth_yoy_pct)}%",
@@ -1133,6 +1042,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         "",
     ])
 
+
+def _add_data_quality(q: QuantSignals, lines: List[str]) -> None:
     if q.data_quality_flags:
         issues = []
         data_gaps = []
@@ -1169,6 +1080,8 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
             lines.extend(info_flags)
             lines.append("")
 
+
+def _add_sentiment(q: QuantSignals, s: Any, lines: List[str]) -> None:
     if has_sentiment(s):
         lines.append("## 📰 Sentiment & Narrative Context\n")
     if has_sentiment(s) and s.key_themes:
@@ -1187,6 +1100,126 @@ def format_equity_analysis_report(output: MicroQuantOutput) -> str:
         lines.append("")
     if has_sentiment(s):
         lines.append(f"> {s.sources_summary}\n")
+
+
+def format_equity_analysis_report(output: MicroQuantOutput) -> str:
+    """Build markdown report จาก MicroQuantOutput — ตัวเลขทั้งหมดมาจาก quant_signals โดยตรง (Python)"""
+    today = output.analysis_date
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    q = output.quant_signals
+    s = output.sentiment_context
+    display_name = f"{q.company_name} ({output.ticker})" if q.company_name else output.ticker
+
+    benchmark_label = (getattr(q, "metric_basis", None) or {}).get("beta_benchmark") or (
+        "^SET.BK" if output.market == "TH" else "^GSPC"
+    )
+    currency_label = "THB" if output.market == "TH" else "USD"
+    cur = "฿" if output.market == "TH" else "$"  # price-level figures are in the listing currency
+
+    lines = [
+        "---",
+        "schema_version: 2",
+        f"title: {output.ticker} Equity Analysis {today}",
+        "entity_type: equity_analysis",
+        f"ticker: {output.ticker}",
+        f"market: {output.market}",
+        f"date: {today}",
+        f"last_updated: {now}",
+        f"generated_by: {output.generated_by}",
+        f"tags: [stock_analysis, {output.ticker.lower()}, market_{output.market.lower()}, equity_quant]",
+        "---\n",
+        f"# 📊 บทวิเคราะห์เชิงปริมาณ: {display_name} ({output.market}) — {today}\n",
+    ]
+
+    if q.atomic_market_snapshot:
+        snap = q.atomic_market_snapshot
+        lines.extend([
+            f"> **Analysis Price:** **{cur}{_fmt(snap.analysis_price)}** (as of {snap.analysis_price_as_of}, Source: `{snap.price_source}` | Sync: `{snap.price_sync_status}`)",
+            f"> **Market Cap:** {_fmt_large(snap.market_cap, currency_label)} | **Shares Outstanding:** {_fmt_large(snap.shares_outstanding, '')}",
+        ])
+        if snap.price_sync_status == "quote_ohlcv_mismatch":
+            lines.append(f"> ⚠️ **Price Synchronization Warning:** Live quote mismatch detected. Analysis strictly bound to EOD unadjusted Close ({cur}{snap.latest_ohlcv_close:.2f} as of {snap.latest_ohlcv_date}).")
+    if has_sentiment(s):
+        lines.append(f"> **Market Sentiment:** {_SENTIMENT_LABELS.get(s.market_sentiment, s.market_sentiment)}")
+    lines.extend([
+        f"> **ประเมินเมื่อ (Evaluated At):** {q.evaluated_at}\n",
+    ])
+
+    # -------------------------------------------------------------
+    # 🏆 Institutional 4-Pillar Scorecard & Action Stance
+    # -------------------------------------------------------------
+    _add_scorecard(q, lines)
+
+    # -------------------------------------------------------------
+    # 💼 Portfolio Position & Sizing Context
+    # -------------------------------------------------------------
+    _add_position_and_changes(output, cur, lines)
+
+    if q.dcf_discrepancy_warning:
+        lines.extend([
+            f"> ⚠️ **คำเตือน Valuation Discrepancy:** {q.dcf_discrepancy_warning}\n",
+        ])
+
+    lines.extend([
+        f"## 🏆 Composite Score: {_fmt(q.composite_score)} / 100\n",
+        "> Weighted: Value 25% + Quality 25% + Growth 25% + Momentum 15% + Dividend 10%\n",
+        "## 🔢 Quant Signals (Deterministic — คำนวณจาก Python ล้วน)\n",
+        "| Metric | Value | หมายเหตุ |",
+        "|---|---|---|",
+        f"| **Value Score** | {_fmt(q.value_score)} | 0-100, ยิ่งสูงยิ่งถูก (Valuation) |",
+        f"| **Quality Score** | {_fmt(q.quality_score)} | 0-100, ยิ่งสูงยิ่งมีคุณภาพกิจการดี |",
+        f"| **Growth Score** | {_fmt(q.growth_score)} | 0-100, จาก Revenue/Net Income Growth YoY |",
+        f"| **Momentum Score** | {_fmt(q.momentum_score)} | 0-100, วัดความแรงขาขึ้นเชิงเทคนิค |",
+        f"| **Dividend Score** | {_fmt(q.dividend_score)} | 0-100 |",
+        f"| **Beta** | {_fmt(q.beta)} | เทียบ {benchmark_label} |",
+        f"| **Volatility (Annualized)** | {_fmt(q.volatility_pct)}% | |",
+        f"| **Max Drawdown** | {_fmt(q.mdd_pct)}% | |",
+        f"| **Price Percentile (5Y)** | {_fmt(q.price_percentile_5y)}{'%' if q.price_percentile_5y is not None else ''} | เทียบการกระจายราคา 5 ปี |",
+        f"| **Price Z-Score (5Y)** | {_fmt(q.price_zscore_5y)} | |",
+        "",
+        "### 🎯 Price Target Outlook (Consensus)\n",
+        f"- Consensus Target Upside (mean): {_fmt(q.upside_pct)}%",
+        f"- Target Downside: {_fmt(q.downside_pct)}%",
+    ])
+    ref_price = q.raw_analysis_price or (q.atomic_market_snapshot.analysis_price if q.atomic_market_snapshot else None)
+    if q.reverse_dcf_result and getattr(q.reverse_dcf_result, "consensus_target_price", None) is not None:
+        rd_cons = q.reverse_dcf_result
+        cons_mean = rd_cons.consensus_target_price
+        cons_upside_str = ""
+        if ref_price and ref_price > 0:
+            cons_upside_pct = round(((cons_mean - ref_price) / ref_price) * 100.0, 1)
+            cons_upside_str = f" (Upside: {cons_upside_pct:+.1f}%)"
+        range_parts = []
+        if getattr(rd_cons, "consensus_target_low", None) is not None and getattr(rd_cons, "consensus_target_high", None) is not None:
+            range_parts.append(f"Range: {cur}{rd_cons.consensus_target_low:,.2f} - {cur}{rd_cons.consensus_target_high:,.2f}")
+        if getattr(rd_cons, "analyst_count", None):
+            range_parts.append(f"{rd_cons.analyst_count} analysts")
+        meta_str = f" | {' | '.join(range_parts)}" if range_parts else ""
+        lines.append(f"- **Consensus Target Mean:** **{cur}{cons_mean:,.2f}**{cons_upside_str}{meta_str}")
+    lines.append("")
+
+    # -------------------------------------------------------------
+    # 🩺 Piotroski F-Score Breakdown
+    # -------------------------------------------------------------
+    _add_piotroski(q, lines)
+
+    # -------------------------------------------------------------
+    # 🎯 5-Year Explicit DCF & Reverse DCF
+    # -------------------------------------------------------------
+    _add_reverse_dcf(q, currency_label, cur, lines, ref_price)
+
+    # -------------------------------------------------------------
+    # 📊 Tactical Setup & S/R Plan
+    # -------------------------------------------------------------
+    _add_setup_insiders_falsifiers(q, cur, lines)
+
+    # -------------------------------------------------------------
+    # 🏭 Sector-Specific Operating KPIs
+    # -------------------------------------------------------------
+    _add_sector_kpis(q, lines)
+    _add_figures_and_estimates(q, currency_label, lines)
+    _add_data_quality(q, lines)
+    _add_sentiment(q, s, lines)
 
     from_sec = any(f.startswith(("accounts_from_sec:", "one_off_gain")) for f in q.data_quality_flags or [])
     sources = "Yahoo Finance และงบที่บริษัทยื่นต่อ SEC" if from_sec else "Yahoo Finance"

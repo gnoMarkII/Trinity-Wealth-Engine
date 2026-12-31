@@ -6,6 +6,7 @@ to the Content-Addressed Store (.evidence_cache/{sha256}.json), and calculating 
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -130,17 +131,9 @@ def build_analysis_evidence_snapshot(
     )
 
 
-def replay_analysis_from_manifest(
-    snapshot: AnalysisEvidenceSnapshot,
-    base_dir: Optional[Any] = None,
-) -> Tuple[Dict[str, Any], bool, Dict[str, Any]]:
-    """Replays deterministic analysis metrics entirely offline from CAS payloads."""
-    import math
-    import pandas as pd
+def _load_payloads(snapshot: AnalysisEvidenceSnapshot, base_dir: Any) -> Dict[str, Any]:
+    """Every saved payload that can still be read."""
     from tools.market.evidence_store import load_evidence_payload
-    from tools.market.quant_engine import create_atomic_market_snapshot
-    from tools.market.technical import compute_tactical_setup
-    from tools.market.dcf_valuation import compute_institutional_reverse_dcf
 
     loaded_payloads: Dict[str, Any] = {}
     for cat, item in snapshot.manifest_items.items():
@@ -155,6 +148,143 @@ def replay_analysis_from_manifest(
                 loaded_payloads[cat] = None
         else:
             loaded_payloads[cat] = None
+    return loaded_payloads
+
+
+def _replay_reverse_dcf(
+    as_of_date: str, ticker: str, market: str, atomic_snap: Any, val_params: Dict[str, Any], rf_pct: Any,
+    erp_pct: Any, rev: Any, ebit_margin: Any, shares: Any, cash: Any, debt: Any, beta: Any, currency_usable: Any,
+) -> Any:
+    from tools.market.dcf_valuation import compute_institutional_reverse_dcf
+    reverse_dcf = None
+    if currency_usable and shares and not val_params.get("dcf_disabled") and rev > 0 and ebit_margin > 0:
+        from schemas.macro_schemas import MarketObservable
+        # The recorded ERP is the CAPM premium the live run used, not the Fed-model gap.
+        # Both markets start from the mature-market premium; the DCF adds the Thai CRP itself.
+        erp_obs_key = "obs_capm_erp"
+        rf_obs_key = "obs_dgs10" if market == "US" else "obs_th_gov_yield_10y"
+        macro_reg = {
+            rf_obs_key: MarketObservable(
+                observable_id=rf_obs_key,
+                asset_bucket="fixed_income",
+                region=market,
+                indicator="DGS10" if market == "US" else "TH_GOV_10Y",
+                value=str(rf_pct),
+                unit="%",
+                observed_at=as_of_date,
+                source_file="manifest_replay",
+                provider="FRED" if market == "US" else "ThaiBMA",
+                is_valid=True,
+            ),
+        }
+        if erp_pct is not None:
+            macro_reg[erp_obs_key] = MarketObservable(
+                observable_id=erp_obs_key,
+                asset_bucket="equities",
+                region=market,
+                indicator="CAPM_ERP",
+                value=str(erp_pct),
+                unit="%",
+                observed_at=as_of_date,
+                source_file="manifest_replay",
+                provider="MacroEngine",
+                is_valid=True,
+            )
+        reverse_dcf, _ = compute_institutional_reverse_dcf(
+            ticker=ticker,
+            market=market,
+            current_price=atomic_snap.analysis_price,
+            shares_outstanding=float(shares),
+            base_revenue=float(rev),
+            base_ebit_margin_pct=float(ebit_margin),
+            cash_and_equivalents=float(cash),
+            total_debt=float(debt),
+            beta=float(beta),
+            macro_registry=macro_reg,
+            base_roic_pct=val_params.get("base_roic_pct"),
+            cost_of_equity_beta_override=val_params.get("cost_of_equity_beta"),
+            minority_interest=float(val_params.get("minority_interest") or 0.0),
+        )
+    return reverse_dcf
+
+
+def _replay_price_risk(
+    loaded_payloads: Dict[str, Any], df_1y: Any, atomic_snap: Any,
+) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
+    import pandas as pd
+
+    volatility_pct: Optional[float] = None
+    adtv_val: Optional[float] = None
+    mdd_pct: Optional[float] = None
+    price_pctle: Optional[float] = None
+    price_z: Optional[float] = None
+
+    if not df_1y.empty and "Close" in df_1y.columns and len(df_1y["Close"].dropna()) >= 20:
+        c_1y = df_1y["Close"].dropna()
+        ret = c_1y.pct_change().dropna()
+        if len(ret) >= 20:
+            volatility_pct = round(float(ret.std() * math.sqrt(252) * 100.0), 2)
+
+        if "Volume" in df_1y.columns:
+            v_1y = df_1y["Volume"].dropna()
+            val_series = c_1y * v_1y
+            adtv_val = round(float(val_series.tail(20).mean()), 2)
+
+        # 3Y / 5Y series if available
+        ohlcv_5y = loaded_payloads.get("price_context_5y")
+        if ohlcv_5y:
+            df_5y = pd.DataFrame(ohlcv_5y)
+            if not df_5y.empty and "Close" in df_5y.columns:
+                c_5y = df_5y["Close"].dropna()
+                if len(c_5y) >= 20:
+                    curr = atomic_snap.analysis_price
+                    price_pctle = round(float((c_5y < curr).mean() * 100.0), 2)
+                    mean_5y = float(c_5y.mean())
+                    std_5y = float(c_5y.std())
+                    price_z = round(float((curr - mean_5y) / std_5y), 2) if std_5y > 0 else 0.0
+
+        # MDD 3Y
+        ohlcv_3y = loaded_payloads.get("mdd_3y")
+        if ohlcv_3y:
+            df_3y = pd.DataFrame(ohlcv_3y)
+            if not df_3y.empty and "Close" in df_3y.columns:
+                c_3y = df_3y["Close"].dropna()
+                peak = c_3y.cummax()
+                dd = (c_3y - peak) / peak
+                mdd_pct = round(float(dd.min() * 100.0), 2)
+    return volatility_pct, adtv_val, mdd_pct, price_pctle, price_z
+
+
+def _compare_with_record(
+    snapshot: AnalysisEvidenceSnapshot, replayed_features: Dict[str, Any],
+) -> Tuple[bool, Dict[str, Any]]:
+    diffs: Dict[str, Any] = {}
+    is_reconciled = True
+    recorded_derived = snapshot.derived_features or {}
+    for k, replayed_v in replayed_features.items():
+        if k in recorded_derived:
+            rec_v = recorded_derived[k]
+            if replayed_v is None and rec_v is None:
+                continue
+            if isinstance(replayed_v, (int, float)) and isinstance(rec_v, (int, float)):
+                if not math.isclose(replayed_v, rec_v, rel_tol=1e-3, abs_tol=1e-2):
+                    diffs[k] = {"replayed": replayed_v, "recorded": rec_v}
+                    is_reconciled = False
+            elif replayed_v != rec_v:
+                diffs[k] = {"replayed": replayed_v, "recorded": rec_v}
+                is_reconciled = False
+    return is_reconciled, diffs
+
+
+def replay_analysis_from_manifest(
+    snapshot: AnalysisEvidenceSnapshot,
+    base_dir: Optional[Any] = None,
+) -> Tuple[Dict[str, Any], bool, Dict[str, Any]]:
+    """Replays deterministic analysis metrics entirely offline from CAS payloads."""
+    import pandas as pd
+    from tools.market.quant_engine import create_atomic_market_snapshot
+    from tools.market.technical import compute_tactical_setup
+    loaded_payloads = _load_payloads(snapshot, base_dir)
 
     market_info = loaded_payloads.get("market_data") or {}
     ohlcv_raw = loaded_payloads.get("technical_ohlcv") or loaded_payloads.get("technical_ohlcv_1y")
@@ -212,96 +342,13 @@ def replay_analysis_from_manifest(
     currency_basis = val_params.get("currency_basis")
     currency_usable = currency_basis in (None, "same", "converted", "financial_currency_unreported")
 
-    reverse_dcf = None
-    if currency_usable and shares and not val_params.get("dcf_disabled") and rev > 0 and ebit_margin > 0:
-        from schemas.macro_schemas import MarketObservable
-        # The recorded ERP is the CAPM premium the live run used, not the Fed-model gap.
-        # Both markets start from the mature-market premium; the DCF adds the Thai CRP itself.
-        erp_obs_key = "obs_capm_erp"
-        rf_obs_key = "obs_dgs10" if market == "US" else "obs_th_gov_yield_10y"
-        macro_reg = {
-            rf_obs_key: MarketObservable(
-                observable_id=rf_obs_key,
-                asset_bucket="fixed_income",
-                region=market,
-                indicator="DGS10" if market == "US" else "TH_GOV_10Y",
-                value=str(rf_pct),
-                unit="%",
-                observed_at=as_of_date,
-                source_file="manifest_replay",
-                provider="FRED" if market == "US" else "ThaiBMA",
-                is_valid=True,
-            ),
-        }
-        if erp_pct is not None:
-            macro_reg[erp_obs_key] = MarketObservable(
-                observable_id=erp_obs_key,
-                asset_bucket="equities",
-                region=market,
-                indicator="CAPM_ERP",
-                value=str(erp_pct),
-                unit="%",
-                observed_at=as_of_date,
-                source_file="manifest_replay",
-                provider="MacroEngine",
-                is_valid=True,
-            )
-        reverse_dcf, _ = compute_institutional_reverse_dcf(
-            ticker=ticker,
-            market=market,
-            current_price=atomic_snap.analysis_price,
-            shares_outstanding=float(shares),
-            base_revenue=float(rev),
-            base_ebit_margin_pct=float(ebit_margin),
-            cash_and_equivalents=float(cash),
-            total_debt=float(debt),
-            beta=float(beta),
-            macro_registry=macro_reg,
-            base_roic_pct=val_params.get("base_roic_pct"),
-            cost_of_equity_beta_override=val_params.get("cost_of_equity_beta"),
-            minority_interest=float(val_params.get("minority_interest") or 0.0),
-        )
+    reverse_dcf = _replay_reverse_dcf(
+        as_of_date, ticker, market, atomic_snap, val_params, rf_pct, erp_pct, rev, ebit_margin, shares, cash, debt,
+        beta, currency_usable,
+    )
 
     # 4. Replay Quant Metrics from OHLCV and market data
-    volatility_pct: Optional[float] = None
-    adtv_val: Optional[float] = None
-    mdd_pct: Optional[float] = None
-    price_pctle: Optional[float] = None
-    price_z: Optional[float] = None
-
-    if not df_1y.empty and "Close" in df_1y.columns and len(df_1y["Close"].dropna()) >= 20:
-        c_1y = df_1y["Close"].dropna()
-        ret = c_1y.pct_change().dropna()
-        if len(ret) >= 20:
-            volatility_pct = round(float(ret.std() * math.sqrt(252) * 100.0), 2)
-
-        if "Volume" in df_1y.columns:
-            v_1y = df_1y["Volume"].dropna()
-            val_series = c_1y * v_1y
-            adtv_val = round(float(val_series.tail(20).mean()), 2)
-
-        # 3Y / 5Y series if available
-        ohlcv_5y = loaded_payloads.get("price_context_5y")
-        if ohlcv_5y:
-            df_5y = pd.DataFrame(ohlcv_5y)
-            if not df_5y.empty and "Close" in df_5y.columns:
-                c_5y = df_5y["Close"].dropna()
-                if len(c_5y) >= 20:
-                    curr = atomic_snap.analysis_price
-                    price_pctle = round(float((c_5y < curr).mean() * 100.0), 2)
-                    mean_5y = float(c_5y.mean())
-                    std_5y = float(c_5y.std())
-                    price_z = round(float((curr - mean_5y) / std_5y), 2) if std_5y > 0 else 0.0
-
-        # MDD 3Y
-        ohlcv_3y = loaded_payloads.get("mdd_3y")
-        if ohlcv_3y:
-            df_3y = pd.DataFrame(ohlcv_3y)
-            if not df_3y.empty and "Close" in df_3y.columns:
-                c_3y = df_3y["Close"].dropna()
-                peak = c_3y.cummax()
-                dd = (c_3y - peak) / peak
-                mdd_pct = round(float(dd.min() * 100.0), 2)
+    volatility_pct, adtv_val, mdd_pct, price_pctle, price_z = _replay_price_risk(loaded_payloads, df_1y, atomic_snap)
 
     # 5. Analyst Upside & Peer metrics
     analyst_payload = loaded_payloads.get("analyst_targets") or {}
@@ -337,20 +384,6 @@ def replay_analysis_from_manifest(
     }
 
     # Verify reconciliation with tolerance
-    diffs: Dict[str, Any] = {}
-    is_reconciled = True
-    recorded_derived = snapshot.derived_features or {}
-    for k, replayed_v in replayed_features.items():
-        if k in recorded_derived:
-            rec_v = recorded_derived[k]
-            if replayed_v is None and rec_v is None:
-                continue
-            if isinstance(replayed_v, (int, float)) and isinstance(rec_v, (int, float)):
-                if not math.isclose(replayed_v, rec_v, rel_tol=1e-3, abs_tol=1e-2):
-                    diffs[k] = {"replayed": replayed_v, "recorded": rec_v}
-                    is_reconciled = False
-            elif replayed_v != rec_v:
-                diffs[k] = {"replayed": replayed_v, "recorded": rec_v}
-                is_reconciled = False
+    is_reconciled, diffs = _compare_with_record(snapshot, replayed_features)
 
     return replayed_features, is_reconciled, diffs
