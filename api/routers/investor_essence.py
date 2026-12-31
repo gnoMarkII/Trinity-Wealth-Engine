@@ -156,12 +156,10 @@ def get_session(
     service: InterviewService = Depends(get_interview_service),
 ) -> SessionResponse:
     """Fetches session state, answered questions, and current active question."""
-    try:
-        view = service.get_session(session_id)
-        return SessionResponse.model_validate(view, from_attributes=True)
-    except Exception as exc:
-        _handle_error(exc)
-        raise exc
+    view = service.get_session(session_id)
+    if not view:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Interview session {session_id} not found")
+    return SessionResponse.model_validate(view, from_attributes=True)
 
 
 @router.put("/essence/sessions/{session_id}/answers/{question_id}", response_model=SessionResponse)

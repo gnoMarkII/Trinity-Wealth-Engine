@@ -221,6 +221,15 @@ def test_interview_config(authed_client, essence_services):
     assert len(data["topics"]) >= 5
 
 
+def test_an_unknown_interview_is_not_found(authed_client, essence_services):
+    res = authed_client.get("/api/investor/essence/sessions/no-such-session")
+    assert res.status_code == 404
+
+    session = authed_client.post("/api/investor/essence/sessions", json={"scope": "workspace"}).json()
+    res = authed_client.get(f"/api/investor/essence/sessions/{session['session_id']}")
+    assert (res.status_code, res.json()["session_id"]) == (200, session["session_id"])
+
+
 def test_full_essence_api_lifecycle(authed_client, essence_services):
     # 1. Start Session
     res = authed_client.post("/api/investor/essence/sessions", json={"scope": "workspace"})
