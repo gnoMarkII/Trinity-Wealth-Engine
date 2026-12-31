@@ -92,7 +92,7 @@ def fetch_latest_price(symbol: str, currency: Literal["THB", "USD"] = "THB") -> 
     return _fetch_last_price(yf_sym)
 
 def _legacy_refresh_prices(state: PortfolioState) -> Dict[str, str]:
-    from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
     results: Dict[str, str] = {}
     tasks = {}
 

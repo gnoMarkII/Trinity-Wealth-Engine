@@ -18,7 +18,7 @@ from core.datetime_utils import parse_thai_or_iso_date, format_iso_date
 from core.financial_parsers import extract_financial_decimal
 from schemas.macro_schemas import MarketObservable
 from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache
-from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
+from tools.market.terminal_v2.domain.errors import ProviderError
 from tools.market.terminal_v2.domain.models import (
     ThaiBondMarketStats,
     ThaiCorporateBondIssuance,

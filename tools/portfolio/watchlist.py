@@ -1,7 +1,7 @@
 from typing import Optional, Tuple, List
 import frontmatter
 from tools.portfolio import get_default_service
-from tools.portfolio.domain.models import WatchlistState, WatchlistItem, _now_iso
+from tools.portfolio.domain.models import WatchlistState, _now_iso
 from tools.portfolio.adapters.markdown.paths import (
     get_watchlist_filepath as _get_watchlist_filepath,
     get_watchlist_items_dir as _get_watchlist_items_dir,

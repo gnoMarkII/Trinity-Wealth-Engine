@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import fnmatch
 import json
 import sys
 from datetime import date

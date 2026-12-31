@@ -29,7 +29,6 @@ from schemas.news_funnel_schemas import (
 )
 from application.knowledge.note_write_ports import KnowledgeNoteWritePort
 from application.knowledge.write_context import current_note_writer
-from tools._atomic_io import _atomic_write_to
 from tools.archivist.core import _sanitize_filename
 from tools.archivist.indexer import _index_upsert, flush_index_if_dirty
 from tools.knowledge.core import _build_article_md
@@ -163,7 +162,6 @@ def ensure_concept_stubs_exist(
     from tools.archivist.maintenance_guard import assert_write_allowed
     assert_write_allowed(root)
     from tools.archivist.metadata import normalize_legacy_metadata, parse_note
-    from tools.archivist.vault_paths import VaultPaths
     concepts_dir = Path(root) / "30_Knowledge_Base" / "Concepts"
     concepts_dir.mkdir(parents=True, exist_ok=True)
 
@@ -742,7 +740,6 @@ def _synthesize_single_event(
 
     safe_title = _sanitize_filename(canonical_title)
     from tools.archivist.metadata import normalize_legacy_metadata, parse_note
-    from tools.archivist.portable_links import render_resolved_markdown_link
     from tools.archivist.vault_paths import VaultPaths
     from tools.archivist.writer import _portableize_wikilinks, _sync_to_catalog
 

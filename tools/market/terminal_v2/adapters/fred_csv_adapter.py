@@ -8,10 +8,10 @@ Cache TTL: 3600 seconds (1 hour).
 import csv
 import io
 import logging
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 import requests
 
-from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache
+from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 from tools.market.terminal_v2.domain.errors import DataUnavailableError, ProviderError
 from tools.market.terminal_v2.domain.models import MacroSeries, MacroSeriesPoint
 from tools.market.terminal_v2.ports.driven_ports import MacroSeriesPort

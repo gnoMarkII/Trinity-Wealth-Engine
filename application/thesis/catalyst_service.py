@@ -6,7 +6,6 @@ No direct third-party network frameworks or database transaction commits.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -19,7 +18,6 @@ from core.thesis.catalyst_queue import (
     CatalystException,
     CatalystRecord,
     SourceCaptureRecord,
-    evaluate_catalyst_exception,
     scan_catalyst_queue,
 )
 

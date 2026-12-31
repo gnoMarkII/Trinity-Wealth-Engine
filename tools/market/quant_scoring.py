@@ -4,7 +4,7 @@
 รับตัวเลขดิบจาก yfinance/financial_autopsy แล้ว Return คะแนนที่ deterministic 100%
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from langsmith import traceable
 

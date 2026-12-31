@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 from decimal import Decimal
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from application.portfolio.advisory_ports import (
     FundLookThroughDataPort,

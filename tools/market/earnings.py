@@ -9,7 +9,6 @@ import math
 import threading
 import time
 import logging
-import pandas as pd
 import yfinance as yf
 from core.data_health import check
 from core.retry import with_retry as _with_retry

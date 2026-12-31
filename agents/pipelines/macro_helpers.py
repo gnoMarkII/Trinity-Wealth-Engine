@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 from schemas.macro_schemas import (
     AssetAllocationView,

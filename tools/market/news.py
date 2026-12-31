@@ -1,13 +1,7 @@
-from langsmith import traceable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import html
-import re
-import pandas as pd
-import yfinance as yf
 from langchain_core.tools import tool
 from core.logger import get_logger
-from core.retry import with_retry as _with_retry
 from core.nlp_utils import group_similar_news, select_representative_news, calculate_freshness
 from core.text_utils import strip_html_tags
 from schemas.macro_schemas import ThemeCategory

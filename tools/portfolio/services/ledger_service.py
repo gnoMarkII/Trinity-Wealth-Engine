@@ -5,7 +5,7 @@ from typing import Any, Optional, Dict, List
 
 from core.logger import get_logger
 from core.portfolio.security_identity import is_coop
-from tools.portfolio.domain.constants import _DEC_EPS, _FLOAT_EPS, _MONEY_DP
+from tools.portfolio.domain.constants import _DEC_EPS, _FLOAT_EPS
 from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.events import SystemJournalEvent

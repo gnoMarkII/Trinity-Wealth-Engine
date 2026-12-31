@@ -4,7 +4,7 @@ Convention: ทุก error string ที่ return จาก @tool function ต
 เพื่อให้ Agent แยกแยะ success vs. error ได้ชัดเจน
 
 Architecture:
-- Internal functions (_*_locked, _require_fx, etc.) → คง raise ValueError ไว้
+- Internal functions (_*_locked, _require_cash, etc.) → คง raise ValueError ไว้
 - @tool functions → ดักจับด้วย try/except แล้ว return error string
 """
 

@@ -3,7 +3,6 @@ from functools import partial
 from typing import Any, Callable, Optional
 import re
 from .parsers import _parse_markdown_with_context, _parse_float_from_str
-from schemas.macro_schemas import EconomicState
 from tools.macro.regime.pillars import (
     Pillars,
     _determine_economic_state,
@@ -71,11 +70,6 @@ def _get_global_risk_sentiment(global_md: str = "", observables: list[Any] | Non
     if vix is not None:
         return -1.0 if vix > 20.0 else 1.0
     return 0.0
-
-
-def _get_global_geopolitics(global_md: str) -> float:
-    """Legacy alias for _get_global_risk_sentiment."""
-    return _get_global_risk_sentiment(global_md=global_md)
 
 
 def _find_in_table(data: dict[str, dict], key_fragment: str) -> dict | None:
@@ -295,65 +289,6 @@ def _calculate_matrix_scores_from_observables(observables: list[Any]) -> dict[st
             continue
         results[region] = result_entry
     return results
-
-
-def _blend_optional(val1: Optional[float], val2: Optional[float], w1: float = 1.0, w2: float = 0.5) -> Optional[float]:
-    if val1 is None and val2 is None:
-        return None
-    if val1 is not None and val2 is None:
-        return val1
-    if val1 is None and val2 is not None:
-        return val2
-    return ((val1 * w1) + (val2 * w2)) / (w1 + w2)
-
-
-def _calculate_matrix_scores(
-    country_md: str = "",
-    regional_md: str = "",
-    observables: list[Any] | None = None,
-) -> dict:
-    if observables is not None:
-        return _calculate_matrix_scores_from_observables(observables)
-    country_results = _calculate_matrix_scores_from_markdown(country_md)
-    if not regional_md:
-        return country_results
-
-    regional_results = _calculate_matrix_scores_from_markdown(regional_md)
-    if not regional_results:
-        return country_results
-
-    blended = dict(country_results)
-    for region, regional in regional_results.items():
-        if region not in blended:
-            blended[region] = regional
-            continue
-        country = blended[region]
-        growth = _blend_optional(country.get("growth"), regional.get("growth"), 1.0, 0.5)
-        inflation = _blend_optional(country.get("inflation"), regional.get("inflation"), 1.0, 0.5)
-        monetary = _blend_optional(country.get("monetary"), regional.get("monetary"), 1.0, 0.5)
-
-        data_gaps = []
-        if growth is None:
-            data_gaps.append(f"{region} Growth (GDP/IP/Retail/Unemployment)")
-        if inflation is None:
-            data_gaps.append(f"{region} Inflation (CPI/PCE)")
-        if monetary is None:
-            data_gaps.append(f"{region} Monetary (Policy Rate/Yield Curve)")
-
-        coverage = round((3 - len(data_gaps)) / 3.0, 2)
-        state = _determine_economic_state(growth, inflation)
-        confidence = 0.0 if (state == EconomicState.UNKNOWN.value or coverage < 0.5) else round(0.5 + (coverage * 0.4), 2)
-
-        blended[region] = {
-            "growth": growth,
-            "inflation": inflation,
-            "monetary": monetary,
-            "state": state,
-            "confidence": confidence,
-            "coverage": coverage,
-            "data_gaps": data_gaps,
-        }
-    return blended
 
 
 def _calculate_us_recession_risk(

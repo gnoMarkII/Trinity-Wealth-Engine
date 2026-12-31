@@ -7,13 +7,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from core.macro.vintage_engine import (
     MacroAsOfRow,
     MacroVintageObservation,
     build_macro_vintage_walk,
-    select_macro_as_of_vintage,
 )
 
 

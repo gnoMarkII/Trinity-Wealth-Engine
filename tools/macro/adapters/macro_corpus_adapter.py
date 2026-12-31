@@ -27,7 +27,6 @@ from application.macro.notebooklm_export_ports import (
     MacroCorpusSnapshot,
 )
 from tools.archivist.catalog_adapter import SqliteNoteCatalogAdapter, resolve_catalog_path
-from tools.archivist.vault_paths import VaultPaths
 from tools.macro.adapters.strategy_vault_adapter import StrategyVaultAdapter
 from tools.macro.adapters.news_funnel_store_adapter import NewsFunnelStoreAdapter
 from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache, serialize_cache_object

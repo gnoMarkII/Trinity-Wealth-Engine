@@ -1,6 +1,5 @@
 """Composition Root & Dependency Injection Bootstrap for Portfolio Bounded Context."""
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Optional
 
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort

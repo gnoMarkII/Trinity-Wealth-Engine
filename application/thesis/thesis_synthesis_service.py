@@ -20,7 +20,6 @@ from core.thesis.claim_validator import (
     ClaimRecord,
     ClaimValidationResult,
     batch_validate_claims,
-    validate_claim_evidence,
 )
 from core.equity_analytics.analysis_view import AnalysisView
 from core.thesis.metrics import company_floor

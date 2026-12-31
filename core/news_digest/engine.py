@@ -1,6 +1,5 @@
 """Pure domain engine functions for News and YouTube Digest processing."""
 from datetime import datetime, timezone
-import re
 from typing import Dict, List, Optional, Tuple
 
 from core.news_digest.models import (
@@ -86,9 +85,6 @@ def filter_fresh_news_candidates(
 
 
 from core.news_digest.entity_matcher import (
-    COMMON_STOPWORDS_AND_ACRONYMS as _COMMON_ENGLISH_STOPWORDS,
-    _BOUNDARY_TICKER_RE as _TICKER_BOUNDARY_PATTERN,
-    _CASHTAG_RE as _CASHTAG_PATTERN,
     find_matching_tickers,
 )
 

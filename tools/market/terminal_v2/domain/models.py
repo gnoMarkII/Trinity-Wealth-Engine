@@ -12,19 +12,7 @@ Strict Hexagonal Architecture Rules:
    - COT positioning is based on CFTC Disaggregated reports.
 """
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import Dict, List, Literal, Optional, Tuple
-
-
-# ============================================================================
-# Enums
-# ============================================================================
-
-class DataStatus(str, Enum):
-    """Status indicator for returned market data."""
-    LIVE = "live"
-    STALE = "stale"
-    UNAVAILABLE = "unavailable"
+from typing import Dict, Literal, Optional, Tuple
 
 
 # ============================================================================

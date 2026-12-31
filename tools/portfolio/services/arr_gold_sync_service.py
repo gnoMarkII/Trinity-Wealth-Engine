@@ -3,17 +3,13 @@
 Coordinates end-to-end synchronization of ARR Gold Trading confirmations from Gmail IMAP,
 HTML/PDF parsing via ArrGoldParserPort, conflict checking, staging, and atomic ledger commit.
 """
-from contextlib import contextmanager
 from datetime import datetime
-from decimal import Decimal
 import json
 import logging
 import os
-from typing import Any, Dict, Generator, List, Optional, Set, Tuple
-import uuid
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
-from tools.portfolio.domain.calculations import extract_active_ledger_identities
-from tools.portfolio.domain.models import PortfolioState, TradeImportItem, quantize_decimal
+from tools.portfolio.domain.models import TradeImportItem
 from tools.portfolio.ports.trade_ingestion_port import (
     InMemorySyncHistoryStore,
     SyncHistoryStorePort,

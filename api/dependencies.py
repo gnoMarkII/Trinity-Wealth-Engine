@@ -13,7 +13,6 @@ from core.portfolio.stock_cap import StockCap
 logger = get_logger(__name__)
 
 from tools.portfolio.bootstrap import (
-    PortfolioDependencies,
     PortfolioApplication,
     build_default_portfolio_dependencies,
     build_portfolio_application,
@@ -66,7 +65,6 @@ from application.equity.screener_service import EquityScreenerService
 from application.equity.stock_buzz_service import StockBuzzService
 from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
-from application.macro.sector_rotation_service import SectorRotationApplicationService
 from application.macro.card_service import NewsFunnelCardApplicationService
 from api.db.legacy_adapter import LegacyNewsFunnelCardAdapter, NewsFunnelPromptAdapter
 from application.notebooklm.ports import NotebookLMDispatchPort, NotebookLMBinaryPort
@@ -1323,10 +1321,7 @@ _ROUNDTABLE_INITIALIZATION_LOCK = threading.RLock()
 def _create_roundtable_service(current_key: tuple[str, str]):
     """Construct and publish one Roundtable service while the provider lock is held."""
     global _ROUNDTABLE_SERVICE, _ROUNDTABLE_CACHE_KEY
-    import dataclasses
-    import json
     from api.db.adapters import SqliteRoundtableRepositoryAdapter
-    from api.db.investor_essence_adapters import SqliteInvestorRuntimeUowFactory
     from application.roundtable.context_assembler import RoundtableContextAssembler
     from application.roundtable.service import RoundtableApplicationService
     from tools.roundtable.adapters import (

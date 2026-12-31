@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 import re
-from typing import Optional, Sequence, Tuple, Union
+from typing import Optional, Sequence, Union
 
 THAI_MONTH_MAP = {
     "ม.ค.": 1, "มค": 1, "มกราคม": 1, "jan": 1, "january": 1,

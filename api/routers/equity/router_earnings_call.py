@@ -1,6 +1,5 @@
 """Inbound HTTP adapter for Earnings Call Summarization & Kanban Dispatch."""
-from decimal import Decimal
-from typing import Any, Dict, Optional, Tuple
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from api.schemas.equity import (
@@ -12,9 +11,7 @@ from api.schemas.equity import (
     EarningsBridgeDTO,
 )
 from core.equity_analytics.earnings_bridge import (
-    DriverCategory,
     EarningsBridgeEngine,
-    EarningsDriver,
 )
 from api.dependencies import get_earnings_call_service, get_promise_service
 from application.earnings_call.dto import (
@@ -24,9 +21,6 @@ from application.earnings_call.dto import (
 from application.earnings_call.promise_service import PromiseApplicationService
 from schemas.promise_schemas import (
     PromiseSyncResponseDTO,
-    PromiseLedgerDTO,
-    PromiseItemDTO,
-    TranscriptCallDTO,
 )
 from application.earnings_call.errors import (
     EarningsCallValidationError,

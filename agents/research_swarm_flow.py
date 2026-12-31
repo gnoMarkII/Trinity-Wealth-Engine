@@ -1,4 +1,3 @@
-import os
 import re
 import time
 import uuid
@@ -22,7 +21,7 @@ from agents.strategic_allocator import invoke_strategic_allocator
 from agents.equity_quant_agent import create_equity_quant
 from agents.equity_narrative_agent import create_equity_narrative
 from agents.equity_synthesizer import invoke_equity_synthesizer
-from schemas.macro_schemas import MacroStrategyDirection, MarketObservable, QuantScore
+from schemas.macro_schemas import QuantScore
 from schemas.micro_quant_schemas import (
     QuantSignals,
     EquitySentimentContext,
@@ -36,7 +35,7 @@ from tools.market.equity_report_formatter import format_equity_analysis_report
 from tools.market.quant_history import save_equity_quant_snapshot
 from tools.market.equity_sidecar import write_equity_sidecar
 from tools.market.ticker_resolver import find_company_alias_matches, resolve_equity_ticker
-from core.agent_log import log_turn_start, log_manager_plan, log_worker_result, log_system_action, log_routing
+from core.agent_log import log_turn_start, log_manager_plan, log_worker_result, log_system_action
 from core.llm_factory import detect_provider, get_llm
 from core.logger import get_logger
 from core.model_registry import get_model_name

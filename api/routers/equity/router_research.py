@@ -18,7 +18,7 @@ from api.routers.equity.router_earnings_call import (
 )
 from api.routers.equity.router_event_study import router as event_study_router, get_event_study_presets, execute_event_study
 from api.routers.equity.router_position_review import router as position_review_router, get_position_review
-from api.routers.equity.router_estimates import router as estimates_router, get_variant_perception, get_estimates_ledger
+from api.routers.equity.router_estimates import router as estimates_router
 
 router = APIRouter()
 router.include_router(valuation_router)

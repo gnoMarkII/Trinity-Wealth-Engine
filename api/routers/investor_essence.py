@@ -41,14 +41,12 @@ from api.schemas.investor_essence import (
     UpdateFinancialContextRequest,
 )
 from application.investor_essence import (
-    AxisDraftView,
     AxisIncompleteError,
     BucketPlanningService,
     ClaimReviewService,
     ConfirmationService,
     CurrentRefConflictError,
     FinancialContextService,
-    FinancialContextView,
     IdempotencyConflictError,
     InterviewService,
     InvestmentAxisService,

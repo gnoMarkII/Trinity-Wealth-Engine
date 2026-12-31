@@ -28,8 +28,8 @@ class SCBAMRawOrder:
     raw_html: str = ""
 
 
-from core.datetime_utils import format_iso_date, parse_thai_or_iso_date, extract_date_by_labels
-from core.financial_parsers import extract_financial_decimal, extract_labeled_decimal
+from core.datetime_utils import format_iso_date, extract_date_by_labels
+from core.financial_parsers import extract_labeled_decimal
 from core.text_utils import extract_labeled_value
 
 

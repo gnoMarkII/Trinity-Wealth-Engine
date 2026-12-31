@@ -19,8 +19,7 @@ import json
 import os
 import sqlite3
 import sys
-import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict
 
 
 def compute_goal_id(portfolio_id: str, goal_name: str) -> str:

@@ -31,10 +31,7 @@ NOT_A_SOURCE = {
     "core/discord_notifier.py": "sends a message, reads nothing",
     "tools/content/earnings_call/adapters/llm_adapter.py": "only names the errors of the model client",
     "tools/knowledge/core.py": "only names the errors of the model client",
-    "tools/macro/evaluation.py": "imports left from a split; calls nothing",
-    "tools/macro/parsers.py": "imports left from a split; calls nothing",
     "tools/market/adapters/promise_extractor_adapter.py": "only names the errors of the model client",
-    "tools/market/news.py": "imports left from a split; calls nothing",
     "tools/market/yahoo_session.py": "makes the session that the readers use",
 }
 

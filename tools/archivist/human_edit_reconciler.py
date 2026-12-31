@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from filelock import FileLock
 
-from application.knowledge.write_models import KnowledgeWriteCommand, KnowledgeWriteReceipt
+from application.knowledge.write_models import KnowledgeWriteCommand
 from application.knowledge.write_ports import KnowledgeWritePort
 from tools.archivist.artifact_store import DurableArtifactStore, ArtifactError
 from tools.archivist.metadata import parse_note, normalize_legacy_metadata

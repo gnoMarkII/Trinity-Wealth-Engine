@@ -16,7 +16,7 @@ from core.logger import setup_logging
 from core.utils import normalize_content
 from tools.archivist.core import init_vault_structure
 from agents.research_swarm_flow import build_graph
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import AIMessage
 
 def main():
     if hasattr(sys.stdout, "reconfigure"):

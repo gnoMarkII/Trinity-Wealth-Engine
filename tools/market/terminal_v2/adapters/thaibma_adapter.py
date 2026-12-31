@@ -6,7 +6,7 @@ Sole official pricing center for Thai fixed income securities.
 """
 import logging
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 import requests
 
 from schemas.macro_schemas import MarketObservable

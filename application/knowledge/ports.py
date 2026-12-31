@@ -1,7 +1,7 @@
 """Application ports and data models for Note Catalog and Link Resolution."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional, Protocol, runtime_checkable
 
 

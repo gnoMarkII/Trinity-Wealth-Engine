@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable
 
 from tools.archivist.recovery_bundle import sha256_file, sqlite_online_backup
 from tools.archivist.runtime_layout import VaultRuntimeLayout, runtime_base_for, runtime_layout

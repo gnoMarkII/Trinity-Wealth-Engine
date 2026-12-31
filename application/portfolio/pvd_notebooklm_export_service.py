@@ -7,11 +7,10 @@ Does NOT import database connections, frameworks, or concrete adapters directly.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import time
 import uuid
 from dataclasses import replace
-from typing import Any, Callable, Dict, Optional
+from typing import Callable, Optional
 
 from application.portfolio.pvd_notebooklm_export_ports import (
     PvdCorpusReaderPort,

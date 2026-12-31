@@ -10,12 +10,9 @@ from api.auth import require_session
 from api.dependencies import get_thesis_service, get_thesis_synthesis_service
 from api.schemas.thesis import (
     BatchSynthesizeRequestDTO,
-    CatalystEventDTO,
     CreateThesisRequestDTO,
-    EarningsBridgeDriverDTO,
     EarningsBridgeRequestDTO,
     EnterFigureRequestDTO,
-    FalsifierRuleDTO,
     RuleReadingDTO,
     SynthesizeThesisRequestDTO,
     ThesisClaimDTO,

@@ -10,7 +10,6 @@ Single Source of Truth ตามกฎ 5.3) แต่ต่างจาก basel
 import json
 import math
 import os
-import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional

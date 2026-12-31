@@ -28,7 +28,6 @@ Exit Codes:
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import copy
 import hashlib
 import json
@@ -38,11 +37,10 @@ import shutil
 import subprocess
 import sys
 import time
-import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 # Project root setup
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -548,7 +546,6 @@ class MacroAcceptanceOrchestrator:
         )
         from tools.macro.adapters.thai_hard_data_adapter import ThaiHardDataAdapter
         from tools.market.terminal_v2.adapters.thaibma_adapter import ThaiBmaPublicAdapter
-        from tools.macro.contracts import MARKET_OBSERVABLE_COVERAGE, KNOWN_DEGRADED_SERIES_POLICY
         
         today = datetime.now().strftime("%Y-%m-%d")
         ingesters = {

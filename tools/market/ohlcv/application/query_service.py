@@ -5,7 +5,6 @@ import time
 from datetime import datetime
 from typing import Optional, Literal
 from zoneinfo import ZoneInfo
-import pandas as pd
 
 from tools.market.ohlcv.domain.models import (
     OHLCVCandleDTO,

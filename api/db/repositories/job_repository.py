@@ -1,7 +1,6 @@
 """Job and Job Log SQLite DAO repository."""
 import sqlite3
 import time
-from typing import Optional, List, Dict
 
 
 def create_job(

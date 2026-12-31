@@ -34,7 +34,6 @@ from tools.market.terminal_v2.domain.models import (
     ThaiPublicDebtSnapshot,
     ThaiRetailGoldQuote,
     ThaiYieldCurveSnapshot,
-    ThaiYieldPoint,
     TreasuryAuctionResult,
     TreasuryYieldCurveSnapshot,
     UsNationalDebtSnapshot,

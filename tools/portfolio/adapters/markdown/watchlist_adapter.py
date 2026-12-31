@@ -11,8 +11,6 @@ from .paths import (
     get_watchlist_filepath,
     get_watchlist_items_dir,
     get_vault_path,
-    get_portfolio_lock_path,
-    _LOCK_TIMEOUT,
 )
 from tools.portfolio.domain.errors import PortfolioNotFoundError
 from .repository_adapter import _get_portfolio_lock, _portfolio_exists

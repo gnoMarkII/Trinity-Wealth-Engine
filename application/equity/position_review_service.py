@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 
 from core.equity_analytics.decomposition_engine import PriceMoveDecompositionEngine
 from core.equity_analytics.models import (
-    PortfolioAwareTrigger,
     PositionReviewReport,
     PriceMoveDecomposition,
     ThenVsNowSnapshot,

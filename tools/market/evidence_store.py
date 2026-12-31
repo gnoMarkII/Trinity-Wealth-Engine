@@ -7,16 +7,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 
 from core.logger import get_logger
 from schemas.micro_quant_schemas import (
     DataStatus,
     EvidenceItemMetadata,
     EvidenceManifestItem,
-    SnapshotMetadata,
-    AnalysisEvidenceSnapshot,
-    CorporateActionsEvidence,
 )
 from tools._atomic_io import _atomic_write_to
 from tools.archivist.core import VAULT_PATH

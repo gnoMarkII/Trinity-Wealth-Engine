@@ -2,19 +2,14 @@ import json
 import hashlib
 import os
 import re
-import shutil
 import tempfile
 import time
-from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
-import frontmatter as fm
 from filelock import FileLock
 from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.pkm_models import MemoryEntry
 
 log = get_logger(__name__)
 

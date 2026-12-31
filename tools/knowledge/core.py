@@ -1,7 +1,6 @@
 import os  # ไม่ได้เรียก os.* ตรงๆ ในไฟล์นี้แล้ว (model/prompt config ย้ายไป model_registry.py/prompt_harness.py)
            # แต่ tests/tools/knowledge/test_core.py patch ผ่าน "tools.knowledge.core.os.environ.get" ไว้
 from functools import lru_cache
-from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -10,7 +9,7 @@ from core.llm_factory import get_llm, detect_provider
 from core.logger import get_logger
 from core.model_registry import get_model_name
 from core.prompt_harness import TOOLS_PROMPTS_ROOT, get_harness
-from core.security import anonymize_pii, redact_for_egress
+from core.security import redact_for_egress
 
 log = get_logger(__name__)
 

@@ -26,7 +26,6 @@ from core.llm_factory import detect_provider, get_llm
 from core.model_registry import get_model_name
 from core.prompt_harness import get_harness
 from core.roundtable.models import (
-    GURU_PERSONA_CATALOG,
     PERSONA_BY_ID,
     FrozenContextPacket,
     GuruPersonaSpec,

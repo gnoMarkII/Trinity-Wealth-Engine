@@ -10,11 +10,10 @@ import logging
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Optional
 
 from application.equity.notebooklm_export_ports import (
     EquityCorpusReaderPort,
-    EquityCorpusSnapshot,
     EquityExportBlockedError,
     EquityExportBundlePort,
     EquityExportDispatchPort,

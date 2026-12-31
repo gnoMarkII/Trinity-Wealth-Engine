@@ -1,10 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Literal, Optional, List, Dict, Union, Tuple
+from typing import Any, Literal, Optional, List, Dict, Union
 from typing_extensions import Annotated
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
-from .constants import CASH_THB_SYMBOL, CASH_USD_SYMBOL, CASH_SYMBOL
 
 UNITS_QUANTUM = Decimal("0.000001")   # 6 decimal places for fractional shares
 PRICE_QUANTUM = Decimal("0.0001")     # 4 decimal places for share prices

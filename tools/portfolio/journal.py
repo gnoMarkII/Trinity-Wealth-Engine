@@ -2,7 +2,6 @@ import json
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional, List, Dict
 
 from filelock import Timeout
 from langchain_core.tools import tool
@@ -13,9 +12,6 @@ from tools.tool_errors import LOCK_TIMEOUT, validation_error
 from .core import _get_portfolio_lock, _normalize_portfolio_id, _portfolio_exists
 from .constants import (
     CASH_THB_SYMBOL,
-    CASH_USD_SYMBOL,
-    CASH_SYMBOL,
-    _CASH_SYMBOLS,
     _LOCK_TIMEOUT,
     PORTFOLIOS_DIR,
     get_journal_filepath as _get_journal_filepath,

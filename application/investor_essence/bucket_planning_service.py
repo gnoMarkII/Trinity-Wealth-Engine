@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from dataclasses import asdict
 from decimal import Decimal
@@ -20,14 +19,7 @@ from core.investor_essence.models import (
     BucketPlanDraft,
     BucketPlanStatus,
     BucketRemappingItem,
-    HUNDRED_PERCENT,
-    PERCENT_TOLERANCE,
     PurposeBucketDraft,
-)
-from core.investor_essence.validation import (
-    to_decimal_2dp,
-    validate_allocation_matrix,
-    validate_percent_sum,
 )
 from application.investor_essence.dto import (
     AllocationApplyReceipt,

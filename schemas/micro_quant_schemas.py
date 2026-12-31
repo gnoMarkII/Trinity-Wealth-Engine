@@ -3,7 +3,7 @@
 แยกชั้นชัดเจน: QuantSignals / DeterministicScorecard (deterministic ล้วน, ห้าม LLM แตะ) vs EquitySentimentContext/EquityNarrativeOutput
 (LLM-derived — categorical/text เท่านั้น ไม่มี numeric field ที่ดูเหมือน deterministic)
 """
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 

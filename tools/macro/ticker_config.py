@@ -1,4 +1,4 @@
-from typing import NamedTuple, Literal, Optional
+from typing import NamedTuple, Literal
 from core.logger import get_logger
 
 log = get_logger(__name__)
@@ -8,8 +8,6 @@ _FETCH_TIMEOUT = 10  # seconds per symbol
 from core.macro.constants import (
     CREDIT_SPREAD_DANGER_THRESHOLD,
     CREDIT_SPREAD_WIDENING_3M_BPS,
-    MIN_CORRELATION_OBSERVATIONS,
-    STOCK_BOND_CORRELATION_WARNING_THRESHOLD,
     VALUATION_RICH_ERP_THRESHOLD,
 )
 
@@ -116,53 +114,6 @@ _GLOBAL_GROUPS: list[tuple[str, list[str]]] = [
     ("💰 Inflation", ["GC=F", "NG=F"]),
     ("⚠️ Geopolitics & Risk Sentiment", ["^VIX", "HYG", "LQD", "BTC-USD"]),
 ]
-
-_US_SECTORS: dict[str, tuple[str, str]] = {
-    "XLC": (
-        "Communication Services (สื่อสาร)",
-        "Meta/Alphabet/Netflix — อ่อนไหวต่อ Ad Revenue Cycle และ Streaming Competition",
-    ),
-    "XLY": (
-        "Consumer Discretionary (สินค้าฟุ่มเฟือย)",
-        "Amazon/Tesla — ไวต่อ Consumer Confidence และ Interest Rate",
-    ),
-    "XLP": (
-        "Consumer Staples (สินค้าจำเป็น)",
-        "Walmart/P&G/Coca-Cola — Defensive หนีเข้าช่วง Risk-Off ทนต่อ Recession",
-    ),
-    "XLE": (
-        "Energy (พลังงาน)",
-        "Exxon/Chevron — เคลื่อนไหวตาม WTI/Brent และ Geopolitical Risk",
-    ),
-    "XLF": (
-        "Financials (การเงิน/ธนาคาร)",
-        "JPMorgan/Berkshire — ได้ประโยชน์เมื่อ Yield Curve ชัน เสี่ยงจาก Credit Cycle",
-    ),
-    "XLV": (
-        "Healthcare (สุขภาพ)",
-        "UnitedHealth/JNJ/Eli Lilly — Defensive รายได้สม่ำเสมอ ไม่ผูกกับ Economic Cycle",
-    ),
-    "XLI": (
-        "Industrials (อุตสาหกรรม)",
-        "Caterpillar/GE/Boeing — ไวต่อ Global Capex และ PMI ภาคการผลิต",
-    ),
-    "XLB": (
-        "Materials (วัสดุศาสตร์)",
-        "Linde/Freeport — ชี้วัดอุปสงค์วัตถุดิบต้นน้ำ อ่อนไหวต่อเศรษฐกิจจีนและ Commodity Prices",
-    ),
-    "XLRE": (
-        "Real Estate (อสังหาริมทรัพย์)",
-        "REIT — อ่อนไหวสูงต่อ Interest Rate ได้ประโยชน์เมื่อ Fed ลด Rate",
-    ),
-    "XLK": (
-        "Technology (เทคโนโลยี)",
-        "Apple/Microsoft/Nvidia — ไวต่อ Real Rate และ Growth Expectations",
-    ),
-    "XLU": (
-        "Utilities (สาธารณูปโภค)",
-        "NextEra/Duke — Yield-sensitive แข่งกับพันธบัตร แข็งแกร่งเมื่อ Fed ลด Rate",
-    ),
-}
 
 _REGIONAL_TICKERS: dict[str, tuple[str, str]] = {
     "ILF": (

@@ -1,22 +1,18 @@
-from langsmith import traceable
 import json
 import os
 import re
 import shutil
 import sqlite3
 import time
-import tempfile
 import threading
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
-import frontmatter as fm
 from filelock import FileLock
 from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.pkm_models import MemoryEntry
 
 log = get_logger(__name__)
 from .core import VAULT_PATH, INDEX_PATH, INDEX_LOCK, _atomic_write_text, _VAULT_SYSTEM_FILES, _INDEX_EXCLUDE, _LINKED_CONTENT_LIMIT

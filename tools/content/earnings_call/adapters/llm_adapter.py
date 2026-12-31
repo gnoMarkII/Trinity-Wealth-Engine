@@ -7,7 +7,6 @@ from core.llm_factory import get_llm, detect_provider
 from core.logger import get_logger
 from core.model_registry import get_model_name
 from core.prompt_harness import get_harness
-from core.security import anonymize_pii
 
 log = get_logger(__name__)
 

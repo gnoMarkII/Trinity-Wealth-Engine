@@ -9,7 +9,7 @@ Strictly adheres to Hexagonal Architecture:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Optional
 
 

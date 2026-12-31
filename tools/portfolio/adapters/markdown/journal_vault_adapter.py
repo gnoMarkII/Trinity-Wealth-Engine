@@ -1,15 +1,13 @@
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Optional, List, Dict
 
 from core.logger import get_logger
 from tools._atomic_io import _atomic_write_to
-from tools.portfolio.domain.constants import _CASH_SYMBOLS
 from tools.portfolio.domain.events import _normalize_journal_timestamp
 from tools.portfolio.domain.validator import validate_portfolio_id
 from tools.portfolio.ports.journal_port import TradeJournalPort
-from .journal_format import inject_journal_links, inject_journal_wikilinks, serialize_journal
+from .journal_format import inject_journal_links, serialize_journal
 from .paths import get_journal_filepath, get_vault_path
 from .repository_adapter import _get_portfolio_lock
 

@@ -30,7 +30,6 @@ from application.arena.readiness import WITHOUT, Item, only_lacking, stocks_item
 from core.arena.events import (
     EARNINGS,
     MARKET,
-    MOVE,
     WORLD,
     Happening,
     Standing,
@@ -43,7 +42,7 @@ from core.arena.events import (
     unusual_move,
 )
 from core.arena.models import BENCHMARK, Bar, Change, Contestant, Rules, Stock
-from core.arena.rules import WEIGHT_STEP, closing_time, entry_day, fill_day, month_of, next_session, previous_session, sessions_between
+from core.arena.rules import WEIGHT_STEP, closing_time, entry_day, fill_day, month_of, previous_session, sessions_between
 from core.arena.stock_card import NO_DATA, Card, Research, shown, wrong_citations, wrong_numbers
 from core.market_calendar import BANGKOK_TZ, NY_TZ
 

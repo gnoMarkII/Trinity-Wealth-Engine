@@ -1,11 +1,8 @@
 """Kanban cards and Parking Lot SQLite DAO repository."""
-import hashlib
 import json
-import re
 import sqlite3
 import time
-import unicodedata
-from typing import Optional, List, Dict
+from typing import Dict
 
 
 def list_kanban_cards(conn: sqlite3.Connection) -> list[sqlite3.Row]:

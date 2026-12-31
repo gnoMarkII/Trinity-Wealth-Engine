@@ -1,6 +1,6 @@
 """FastAPI Sub-router for Watchlist, Goals, Journal, and Performance."""
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Optional
 from fastapi import APIRouter, Depends
 
 from api.auth import require_session

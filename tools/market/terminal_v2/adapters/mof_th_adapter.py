@@ -10,7 +10,7 @@ import io
 import logging
 import re
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 import requests
 
 from core.financial_parsers import extract_financial_decimal

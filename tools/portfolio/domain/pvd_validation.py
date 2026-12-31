@@ -1,7 +1,7 @@
 """PVD statement reconciliation rules, kept independent of PDF parsing."""
 from decimal import Decimal
 
-from .pvd_calculations import MONEY, allocate_cost_basis, money
+from .pvd_calculations import allocate_cost_basis, money
 from .pvd_models import PvdStatement
 
 

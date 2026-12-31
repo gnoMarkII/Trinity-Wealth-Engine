@@ -13,7 +13,6 @@ from application.macro.digest_ports import (
     DigestTranscriptPort,
 )
 from core.market_calendar import BANGKOK_TZ
-from core.news_digest.engine import evaluate_freshness
 from core.news_digest.models import PreLLMNewsCandidate
 
 

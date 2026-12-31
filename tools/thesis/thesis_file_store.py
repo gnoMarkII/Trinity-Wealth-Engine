@@ -9,18 +9,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from filelock import FileLock
 
 from core.security import validate_ticker
-from core.thesis.evidence_taxonomy import EvidenceTier
 from core.thesis.models import (
-    CatalystEvent,
-    FalsifierRule,
     ThesisClaimRecord,
 )
 from tools._atomic_io import _atomic_write_to

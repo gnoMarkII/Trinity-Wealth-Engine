@@ -1,11 +1,6 @@
 """Stable identities and immutable evidence binding for Macro tasks across retries, queue dispatches, and acceptance."""
 from __future__ import annotations
 
-import hashlib
-import json
-import uuid
-from datetime import datetime, timezone
-from typing import Any
 
 
 def next_macro_task_run_id(

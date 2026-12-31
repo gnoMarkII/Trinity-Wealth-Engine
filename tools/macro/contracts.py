@@ -5,7 +5,7 @@ and exit codes for macro audits and end-to-end acceptance.
 Hexagonal rule: Pure data definitions with zero external network side-effects.
 """
 from enum import IntEnum
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List
 
 
 class AcceptanceExitCode(IntEnum):

@@ -12,7 +12,7 @@ import logging
 import re
 from typing import Any, Callable, Optional, Sequence, TypeVar
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from pydantic import BaseModel, ValidationError
 
 log = logging.getLogger(__name__)

@@ -1,5 +1,4 @@
 """PortfolioApplication — Core application aggregate holding all portfolio sub-services."""
-from dataclasses import dataclass
 from typing import Optional
 
 from tools.portfolio.services.portfolio_state_service import PortfolioStateService

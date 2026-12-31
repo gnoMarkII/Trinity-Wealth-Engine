@@ -1,6 +1,5 @@
 """Dividend adapter implementing DividendHistoryPort via yfinance."""
 import logging
-from datetime import datetime
 from typing import Dict, List, Mapping, Optional
 import pandas as pd
 import yfinance as yf

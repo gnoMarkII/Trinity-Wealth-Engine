@@ -1,5 +1,4 @@
 """Pydantic schemas and DTOs for Six-Condition Task Routing Governance (Chapter 1)."""
-from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 

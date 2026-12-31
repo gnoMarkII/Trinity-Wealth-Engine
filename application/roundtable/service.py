@@ -34,7 +34,6 @@ from core.roundtable.models import (
     GEMINI_VOICE_CATALOG,
     GURU_PERSONA_CATALOG,
     GURU_PRESET_CATALOG,
-    PRESET_BY_SEAT_AND_ID,
     VOICE_BY_NAME,
     FrozenContextPacket,
     GuruPersonaSpec,

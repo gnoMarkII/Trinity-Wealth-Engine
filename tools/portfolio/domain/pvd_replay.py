@@ -1,6 +1,5 @@
 """Projection of PVD snapshot rows into exact current holding values."""
 import json
-from datetime import date
 from decimal import Decimal
 
 from .pvd_models import PvdSnapshotReplayResult, PvdStatementMetadata

@@ -5,13 +5,11 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 from application.knowledge.write_models import KnowledgeWriteCommand, KnowledgeWriteReceipt
 from application.knowledge.write_ports import KnowledgeWritePort
-from tools.archivist.managed_blocks import ManagedBlockError, replace_managed_block
-from tools.archivist.metadata import parse_note
+from tools.archivist.managed_blocks import replace_managed_block
 
 
 def _utc_now() -> str:

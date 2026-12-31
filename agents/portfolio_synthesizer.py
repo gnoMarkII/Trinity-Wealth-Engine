@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal
-import json
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
 

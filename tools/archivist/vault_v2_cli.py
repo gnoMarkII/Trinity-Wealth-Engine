@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 from tools.archivist.vault_audit import scan_vault, write_audit_report
-from tools.archivist.vault_benchmark import generate_corpus
 
 
 def _handle_audit(args: argparse.Namespace) -> int:

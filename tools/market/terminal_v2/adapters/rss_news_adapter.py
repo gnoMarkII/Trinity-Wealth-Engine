@@ -11,7 +11,7 @@ import html
 import logging
 from pathlib import Path
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from typing import List, Optional, Set, Tuple
 import urllib.parse
 import xml.etree.ElementTree as ET
 import requests

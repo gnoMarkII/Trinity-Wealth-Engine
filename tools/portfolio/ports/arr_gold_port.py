@@ -4,7 +4,7 @@ Defines abstract interface for parsing ARR Gold Trading trade confirmations (HTM
 into canonical domain TradeImportItem records.
 """
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from typing import List
 from tools.portfolio.domain.models import TradeImportItem
 
 

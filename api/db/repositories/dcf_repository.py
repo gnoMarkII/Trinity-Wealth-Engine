@@ -2,7 +2,7 @@
 import json
 import sqlite3
 import time
-from typing import Optional, List, Dict
+from typing import Optional, List
 
 
 def record_dcf_evaluation(

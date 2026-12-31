@@ -5,12 +5,10 @@ enforces horizon matching for Expectation Gap against Reverse DCF implied metric
 and applies graceful sparse-coverage degradation without synthetic proxies.
 """
 import math
-import time
-from typing import Any, Dict, Literal, Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import pandas as pd
 import yfinance as yf
-from langsmith import traceable
 
 from core.data_health import check
 from core.logger import get_logger

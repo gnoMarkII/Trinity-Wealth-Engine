@@ -5,8 +5,6 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.investor_essence.models import (
-    Answer,
-    AnswerKind,
     ContentOption,
     CoverageItem,
     EssenceClaim,
@@ -25,7 +23,6 @@ from core.investor_essence.claims import (
 )
 from core.investor_essence.evidence_builder import build_evidence_snapshot_from_session
 from application.investor_essence.dto import (
-    EvidenceSnapshot,
     SummaryView,
 )
 from application.investor_essence.errors import (

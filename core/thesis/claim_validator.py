@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from core.thesis.evidence_taxonomy import EvidenceTier, EvidenceProvenance
+from core.thesis.evidence_taxonomy import EvidenceTier
 
 
 @dataclass(frozen=True)

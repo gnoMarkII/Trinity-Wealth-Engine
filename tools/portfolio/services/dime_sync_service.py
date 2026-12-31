@@ -1,10 +1,8 @@
-from contextlib import contextmanager
 from datetime import datetime
 import io
-import json
 import logging
 import os
-from typing import Any, Dict, Generator, List, Optional, Set, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
 import pypdf
 

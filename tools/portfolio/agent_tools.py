@@ -1,8 +1,8 @@
-from typing import Literal, Optional
+from typing import Literal
 from langchain_core.tools import tool
 import json
 
-from tools.tool_errors import CASH_VIA_MANAGE, LOCK_TIMEOUT, validation_error
+from tools.tool_errors import CASH_VIA_MANAGE, validation_error
 from tools.portfolio.domain.constants import _CASH_SYMBOLS
 
 

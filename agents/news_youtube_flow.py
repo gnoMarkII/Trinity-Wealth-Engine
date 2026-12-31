@@ -13,7 +13,7 @@ resume ทำให้ fetch ต้อง idempotent โดยไม่จำเ
 (มีแค่ interrupt() ล้วนๆ ไม่มี side-effect) เท่านั้น ไม่ fetch ซ้ำอีกต่อไป
 """
 from datetime import datetime
-from typing import Literal, Optional, TypedDict
+from typing import Literal, TypedDict
 
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph

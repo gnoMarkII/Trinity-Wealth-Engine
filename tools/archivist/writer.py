@@ -1,35 +1,27 @@
-from langsmith import traceable
 import json
 import os
 import re
-import shutil
-import tempfile
 from datetime import datetime, timezone
-from functools import lru_cache
 from pathlib import Path
 
-import frontmatter as fm
-from filelock import FileLock
 from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.pkm_models import MemoryEntry
 
 log = get_logger(__name__)
 
-from .core import _atomic_write_text, _sanitize_filename, VAULT_PATH, get_note_lock
+from .core import _atomic_write_text, _sanitize_filename, VAULT_PATH
 from .maintenance_guard import assert_write_allowed
 from .composition import build_knowledge_note_writer
 from .metadata import (
     _LEGACY_TYPE_MAP,
-    dump_note,
     normalize_legacy_metadata,
     parse_note,
     validate_capture_note,
 )
 from tools.tool_errors import GOAL_NOT_IN_VAULT
-from .parser import _split_bullets, _parse_h3_subsections, _parse_h2_sections, _strip_frontmatter, _extract_asset_tickers, _TICKER_FRONTMATTER_RE, _VIDEO_ID_FRONTMATTER_RE, _SOURCE_URL_FRONTMATTER_RE, extract_yaml_frontmatter_value, parse_company_news_items
-from .indexer import update_master_index, _index_upsert
+from .parser import _parse_h2_sections, _SOURCE_URL_FRONTMATTER_RE, parse_company_news_items
+from .indexer import _index_upsert
 from .portable_links import render_resolved_markdown_link
 from .vault_paths import VaultPaths
 

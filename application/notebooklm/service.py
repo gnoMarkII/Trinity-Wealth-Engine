@@ -13,7 +13,6 @@ from application.notebooklm.ports import (
     NotebookLMSourceCatalogPort,
 )
 from application.notebooklm.dto import NotebookLMAvailableSourceDTO, NotebookLMStatusDTO
-from application.notebooklm.domain import parse_source_filename
 
 NOTEBOOKLM_SOURCES_DIR = Path("memories/30_Knowledge_Base/NotebookLM_Sources")
 

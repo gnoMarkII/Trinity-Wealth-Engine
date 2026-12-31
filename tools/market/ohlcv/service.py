@@ -15,8 +15,6 @@ from tools.market.ohlcv.domain.validation import (
     TIMEFRAME_CAPABILITIES,
     ALLOWED_RANGES,
     ALLOWED_INTERVALS,
-    validate_ticker,
-    validate_interval_and_range,
 )
 from tools.market.ohlcv.domain.calculations import (
     get_fetch_period as _get_fetch_period,

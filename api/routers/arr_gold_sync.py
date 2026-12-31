@@ -3,7 +3,7 @@ import asyncio
 from contextlib import contextmanager
 import json
 import threading
-from typing import Any, Optional
+from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
@@ -29,7 +29,6 @@ from tools.portfolio.domain.errors import (
     TradeDuplicateError,
     TradeReconciliationError,
 )
-from tools.portfolio.domain.models import TradeImportItem
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/api/portfolio/arr-gold", tags=["ARR Gold Sync"], dependencies=[Depends(require_session)])

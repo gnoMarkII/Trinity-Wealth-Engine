@@ -1,8 +1,7 @@
 """Application service for validating and submitting Vault write commands."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Optional
 
 from application.knowledge.errors import WriteCommandValidationError
 from application.knowledge.write_models import KnowledgeWriteCommand, KnowledgeWriteReceipt

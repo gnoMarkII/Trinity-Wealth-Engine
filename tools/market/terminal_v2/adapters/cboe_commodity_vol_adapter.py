@@ -15,7 +15,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional
 import requests
 
 from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache

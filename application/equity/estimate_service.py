@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from application.institutional.ports import InstitutionalLedgerPort
 from application.storage.ports import JsonStateStorePort

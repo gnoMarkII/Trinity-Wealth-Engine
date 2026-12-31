@@ -5,7 +5,7 @@ Uses tools._atomic_io._atomic_write_to (temp + flush + os.fsync + os.replace).
 """
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 import json
 import logging
 from pathlib import Path

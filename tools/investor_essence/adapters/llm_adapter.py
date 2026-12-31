@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-from decimal import Decimal
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -25,7 +23,6 @@ from application.investor_essence.dto import (
     NumericPolicyFieldProposal,
     PurposeBucketProposal,
     QuestionProposal,
-    WeightedAllocationMappingProposal,
 )
 from application.investor_essence.errors import (
     ProviderUnavailableError,

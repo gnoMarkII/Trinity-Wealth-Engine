@@ -10,17 +10,16 @@ Computes Pareto distributions, flag taxonomies, and generates actionable prompt 
 from collections import Counter
 import glob
 import json
-import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 # Ensure project root in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from tools.market.equity_flag_registry import categorize_equity_flag, EquityFlagCategory
+from tools.market.equity_flag_registry import categorize_equity_flag
 from tools.telemetry.failure_ledger import read_probe_events, aggregate_probe_statistics
 
 

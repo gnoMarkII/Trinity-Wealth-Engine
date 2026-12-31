@@ -1,6 +1,5 @@
 """Domain validation and timeframe capabilities for OHLCV Market Data."""
 import re
-from typing import Dict, List, Set
 
 TIMEFRAME_CAPABILITIES: dict[str, list[str]] = {
     "15m": ["5d", "1mo"],

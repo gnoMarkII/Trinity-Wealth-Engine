@@ -10,11 +10,10 @@ import logging
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Optional
 
 from application.macro.notebooklm_export_ports import (
     MacroCorpusReaderPort,
-    MacroCorpusSnapshot,
     MacroExportBundlePort,
     MacroExportDispatchPort,
     MacroExportPipelinePort,

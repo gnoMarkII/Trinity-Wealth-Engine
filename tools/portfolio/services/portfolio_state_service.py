@@ -3,14 +3,13 @@ import json
 from decimal import Decimal
 from typing import Optional, List, Dict, Literal, Tuple
 
-from tools.portfolio.domain.constants import ALLOCATION_SUM_TOLERANCE_PCT, _FLOAT_EPS
+from tools.portfolio.domain.constants import ALLOCATION_SUM_TOLERANCE_PCT
 from tools.portfolio.domain.models import (
     PortfolioState,
     PortfolioMeta,
     AllocationTarget,
     _now_iso,
     to_decimal,
-    default_allocation_targets,
 )
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.calculations import (

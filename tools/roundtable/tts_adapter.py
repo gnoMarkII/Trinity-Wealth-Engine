@@ -23,7 +23,7 @@ import re
 import sys
 import tempfile
 import time
-from typing import Any, Callable, Deque, List, Optional, Sequence, Tuple
+from typing import Callable, Deque, List, Optional, Sequence, Tuple
 import wave
 import weakref
 

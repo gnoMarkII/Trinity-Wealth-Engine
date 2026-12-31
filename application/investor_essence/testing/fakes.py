@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional
 
 from core.investor_essence.interview import EssenceSession
 from core.investor_essence.models import (
-    ArtifactRef,
     BucketPlanDraft,
     ConfirmedSnapshotRecord,
     EssenceSummaryDraft,
@@ -32,14 +31,12 @@ from application.investor_essence.ports import (
     AxisGeneratorPort,
     BucketGeneratorPort,
     ClockPort,
-    ConfirmedKnowledgeReaderPort,
     EssenceGeneratorPort,
     IdGeneratorPort,
     IntentRepositoryPort,
     InterviewGeneratorPort,
     InvestorRuntimeUow,
     InvestorRuntimeUowFactory,
-    KnowledgeWritePort,
     OperationRepositoryPort,
     PlanningRepositoryPort,
     PortfolioPlanningPort,

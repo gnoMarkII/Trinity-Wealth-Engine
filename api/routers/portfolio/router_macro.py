@@ -27,7 +27,6 @@ from api.schemas import (
     WeeklyDigestSynthesizeRequestDTO,
     DigestReadStateRequestDTO,
     DigestReadStateResponseDTO,
-    CalendarEventDTO,
     EconomicCalendarDTO,
     MacroAsOfRowDTO,
     MacroVintageWalkResponseDTO,

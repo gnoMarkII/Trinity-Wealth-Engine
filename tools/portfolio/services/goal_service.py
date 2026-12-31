@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Literal
 
 from core.investor_essence.funding import simulate_goal_plan
 from core.investor_essence.models import GoalPlanSimulation
-from tools.portfolio.domain.models import GoalsState, GoalItem, _now_iso
+from tools.portfolio.domain.models import GoalItem, _now_iso
 from tools.portfolio.ports.goals_port import GoalsRepositoryPort
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 

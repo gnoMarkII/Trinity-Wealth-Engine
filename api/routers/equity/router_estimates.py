@@ -1,6 +1,5 @@
 """REST API router for Two-Sided Estimate Ledger & Variant Perception (Ch. 2 & 5)."""
 from decimal import Decimal
-import math
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 

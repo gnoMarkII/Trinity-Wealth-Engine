@@ -2,7 +2,6 @@
 from dataclasses import replace
 import re
 import time
-from typing import Optional
 
 from core.logger import get_logger
 from application.earnings_call.dto import (

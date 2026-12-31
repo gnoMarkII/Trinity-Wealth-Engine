@@ -24,7 +24,6 @@ from tools.archivist.maintenance_guard import (
 from tools.archivist.metadata import dump_note, parse_note
 from tools.archivist.portable_links import (
     clear_vault_link_cache,
-    iter_internal_markdown_links,
     render_relative_markdown_link,
     resolve_vault_target_detailed,
     rewrite_internal_markdown_links,

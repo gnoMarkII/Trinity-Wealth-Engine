@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from typing import Optional, Sequence
+from typing import Optional
 
 from core.sandbox.models import AdvisorChatMessage, AdvisorSessionSummary
 

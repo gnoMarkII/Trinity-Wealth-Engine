@@ -12,7 +12,7 @@ Strict Hexagonal Architecture & Domain Rules:
    - Insider Buying: Filters strictly non-derivative P/S open market transactions within 90 days.
 """
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from tools.market.terminal_v2.domain.models import (

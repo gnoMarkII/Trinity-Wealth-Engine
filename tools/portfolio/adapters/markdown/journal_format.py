@@ -4,7 +4,6 @@ Keeping these helpers in the Markdown adapter layer means domain events stay
 plain data while both direct journal writes and staged Unit-of-Work commits
 render the same Obsidian wikilinks.
 """
-import os
 import re
 from pathlib import Path
 

@@ -2,7 +2,7 @@
 from typing import Optional, List, Dict, Any
 
 from application.jobs.ports import JobRepositoryPort
-from application.jobs.dto import JobOutputsDTO, SpecialistOutputDTO, JobStatusDTO
+from application.jobs.dto import JobOutputsDTO, SpecialistOutputDTO
 
 _SUMMARY_NODES = ("manager_summary", "supervisor", "synthesize_notebooklm")
 

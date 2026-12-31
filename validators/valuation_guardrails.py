@@ -7,14 +7,12 @@ from schemas.warning_registry import (
     CREDIT_SPREAD_WARNING,
 )
 from core.macro.constants import (
-    VALUATION_RICH_ERP_THRESHOLD,
     VALUATION_RICH_ERP_THRESHOLD_DEC,
-    CREDIT_SPREAD_DANGER_THRESHOLD,
     CREDIT_SPREAD_DANGER_THRESHOLD_DEC,
     CREDIT_SPREAD_WIDENING_3M_BPS_DEC,
 )
 from core.financial_parsers import extract_valuation_decimal, extract_valuation_metric
-from validators.contradiction_rules import ContradictionFinding, apply_contradiction_findings
+from validators.contradiction_rules import ContradictionFinding
 
 # Aliases for backward compatibility across valuation guardrails
 _parse_val_to_float = extract_valuation_metric

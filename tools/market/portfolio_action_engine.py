@@ -11,7 +11,7 @@ Transforms single-security stances into portfolio-executable decisions constrain
 8. 20D ADTV Market Participation Liquidity limit: Order Notional / 20D ADTV <= Limit
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, Literal, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from schemas.micro_quant_schemas import DataStatus, DeterministicScorecard, QuantSignals

@@ -86,7 +86,6 @@ from application.kanban.ports import KanbanRepositoryPort
 from application.notebooklm.ports import (
     NotebookLMJobRepositoryPort,
     NotebookLMCardRepositoryPort,
-    NotebookLMNotificationOutboxPort,
 )
 from application.equity.ports import (
     AnalystCachePort,

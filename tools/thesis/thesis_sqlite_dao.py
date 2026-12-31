@@ -11,7 +11,7 @@ import json
 import sqlite3
 import time
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
 from core.thesis.evidence_taxonomy import EvidenceTier
 from core.thesis.metrics import QuarterFigure

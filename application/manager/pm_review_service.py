@@ -25,18 +25,14 @@ from core.equity_analytics.factor_exposure import (
     MissingPriceError,
     PositionHolding,
     PositionSide,
-    ReturnObservation,
 )
 from core.portfolio_advisory.guardrails import check_late_run_guard, check_missing_price_policy, native_prices_by_symbol, resolve_holding_currency_and_market
-from core.portfolio_advisory.review_sampling import ReviewSampleItem, select_review_sample
+from core.portfolio_advisory.review_sampling import select_review_sample
 from core.portfolio_advisory.state_integrity import (
     StateIntegrityReport,
-    StateManifest,
 )
 from core.thesis.metrics import group_alerts
 from core.resilience.failure_atlas import (
-    FailureClass,
-    FailureIncident,
     triage_failure,
 )
 

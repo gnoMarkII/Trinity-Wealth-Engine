@@ -1,10 +1,6 @@
 """Compatibility re-export of pure US Market Calendar from core.market_calendar."""
 from core.market_calendar import (
     NY_TZ,
-    _easter_date,
-    _good_friday,
-    _last_weekday_of_month,
-    _nth_weekday_of_month,
     count_business_days_between,
     get_last_completed_regular_session,
     get_nyse_close_time,

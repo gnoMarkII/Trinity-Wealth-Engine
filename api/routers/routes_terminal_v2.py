@@ -83,7 +83,6 @@ from api.dependencies import (
 )
 from tools.market.terminal_v2.domain.errors import (
     DataUnavailableError,
-    InvalidCapabilityError,
     ProviderError,
     SymbolMarketMismatchError,
 )

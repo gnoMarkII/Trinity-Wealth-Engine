@@ -4,7 +4,6 @@ The background job calls `run`; it may be called any number of times. The web on
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_DOWN, Decimal
 import logging
@@ -64,7 +63,6 @@ from core.arena.models import (
     Contestant,
     Correction,
     Pick,
-    Rebalance,
     Rules,
     Session,
     Settlement,
@@ -72,7 +70,7 @@ from core.arena.models import (
     Trade,
 )
 from core.arena.our_formula import Facts, our_picks
-from core.arena.pickers import book_picks, build_pool, choose, monkey_guess, random_books
+from core.arena.pickers import build_pool, choose, monkey_guess, random_books
 from core.arena.rules import (
     TIME_TO_PREPARE,
     WEIGHT_STEP,

@@ -1,7 +1,7 @@
 """SEC Form 4 Filings and Insider Transactions SQLite DAO repository."""
 import sqlite3
 import time
-from typing import Optional, List, Dict
+from typing import Dict
 
 
 def record_sec_form4_filing(

@@ -10,7 +10,6 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
-import frontmatter as fm
 import yaml
 
 from schemas.knowledge_metadata import (

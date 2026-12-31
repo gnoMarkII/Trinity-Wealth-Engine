@@ -5,7 +5,7 @@ DTOs and serialization schemas matching core/portfolio_advisory/ domain dataclas
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 

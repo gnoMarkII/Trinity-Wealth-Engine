@@ -10,12 +10,12 @@ import hashlib
 import io
 import re
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Optional
 
 import pypdf
 
-from core.datetime_utils import parse_thai_or_iso_date, extract_date_by_labels
+from core.datetime_utils import extract_date_by_labels
 from core.financial_parsers import extract_financial_decimal, extract_labeled_decimal
 from core.text_utils import extract_labeled_value
 from tools.portfolio.domain.pvd_models import PvdContributionSummary, PvdStatement, PvdSubFundHolding

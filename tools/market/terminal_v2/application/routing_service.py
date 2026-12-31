@@ -5,12 +5,10 @@ and automated fallback across driven ports.
 Strict Rule: No cross-asset substitutions. Perpetuals are never routed as cash equities.
 """
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from tools.market.terminal_v2.domain.errors import (
-    DataUnavailableError,
     InvalidCapabilityError,
-    ProviderError,
     SymbolMarketMismatchError,
 )
 from tools.market.terminal_v2.domain.models import (

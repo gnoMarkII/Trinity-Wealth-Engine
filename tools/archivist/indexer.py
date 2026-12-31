@@ -1,27 +1,19 @@
-from langsmith import traceable
-import json
 import os
-import re
-import shutil
-import tempfile
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional
 
 import frontmatter as fm
-from filelock import FileLock
 from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.pkm_models import MemoryEntry
 
 log = get_logger(__name__)
 
 
 
-from .core import _atomic_write_text, read_file, VAULT_PATH, INDEX_PATH, INDEX_LOCK, _VAULT_SYSTEM_FILES, _INDEX_EXCLUDE
-from .parser import _extract_asset_tickers, _strip_frontmatter, extract_yaml_frontmatter_value
+from .core import _atomic_write_text, VAULT_PATH, INDEX_PATH, INDEX_LOCK, _VAULT_SYSTEM_FILES, _INDEX_EXCLUDE
+from .parser import extract_yaml_frontmatter_value
 from .portable_links import render_resolved_markdown_link
 
 

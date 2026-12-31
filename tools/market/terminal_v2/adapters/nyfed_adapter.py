@@ -6,7 +6,7 @@ Strict Rule: Spreads are explicitly named by pair; rates do not represent ON RRP
 """
 import logging
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 import requests
 
 from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache

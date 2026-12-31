@@ -1,19 +1,12 @@
-import json
 import os
 import re
-import shutil
-import tempfile
 from datetime import datetime, timezone, timedelta
-from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Any
 
 import frontmatter as fm
-from filelock import FileLock
-from langchain_core.tools import tool
 
 from core.logger import get_logger
-from schemas.pkm_models import MemoryEntry
 
 if TYPE_CHECKING:
     from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -22,16 +15,8 @@ log = get_logger(__name__)
 _H2_SECTION_RE = re.compile(r"^##\s+(.*)$", re.MULTILINE)
 _H3_SECTION_RE = re.compile(r"^###\s+(.*)$", re.MULTILINE)
 
-_TICKER_FRONTMATTER_RE = re.compile(r"^tickers?:\s*\[?[\"']?([A-Z0-9.-]+)[\"']?", re.MULTILINE | re.IGNORECASE)
-_VIDEO_ID_FRONTMATTER_RE = re.compile(r"^video_id:\s*[\"']?([a-zA-Z0-9_-]+)[\"']?", re.MULTILINE | re.IGNORECASE)
 _SOURCE_URL_FRONTMATTER_RE = re.compile(r"^source_url:\s*[\"']?(https?://[^\s\"']+)[\"']?", re.MULTILINE | re.IGNORECASE)
 
-from tools.archivist.metadata import (
-    parse_note,
-    normalize_legacy_metadata,
-    validate_note,
-    dump_note,
-)
 
 
 

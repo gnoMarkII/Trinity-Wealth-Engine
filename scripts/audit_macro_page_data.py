@@ -6,7 +6,6 @@ Strict acceptance tool following W02:
 - Exits with 2 on missing prerequisites/blocked.
 - Exits with 3 on uncaught script execution errors.
 """
-import os
 import sys
 import json
 from datetime import datetime, timezone

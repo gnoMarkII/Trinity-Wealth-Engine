@@ -32,16 +32,13 @@ import argparse
 import copy
 import hashlib
 import json
-import math
-import os
-import shutil
 import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -55,23 +52,14 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from scripts.audit_macro_notebooklm_export import (
-    AuditDiff,
-    AuditReport,
-    IndependentInventoryScanner,
     InventoryItem,
     MacroExportAuditor,
 )
 from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
 from tools.macro.notebooklm_bundle_builder import MacroExportBundleBuilder
 from tools.content.notebooklm.research_export_manifest import (
-    ResearchExportManifest,
-    save_research_export_manifest,
     load_research_export_manifest,
     ManifestCorruptError,
-)
-from tools.content.notebooklm.research_export_pipeline import (
-    run_research_export_pipeline,
-    NotebookLMResearchExportPipelineAdapter,
 )
 from application.macro.notebooklm_export_ports import MacroCorpusSnapshot
 

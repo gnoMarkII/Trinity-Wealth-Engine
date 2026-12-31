@@ -1,6 +1,6 @@
 """Typed Asset Resolver สำหรับตรวจสอบและจำแนกประเภทสินทรัพย์ (Stock, ETF, Macro, etc.) ก่อนเข้าถึงข้อมูลพื้นฐาน"""
 from enum import Enum
-from typing import Optional, Literal, Dict, Tuple, Any
+from typing import Optional, Literal, Dict, Tuple
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from threading import BoundedSemaphore
 from pydantic import BaseModel

@@ -3,8 +3,8 @@ import asyncio
 from contextlib import contextmanager
 import json
 import threading
-from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from typing import Any
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse, HTMLResponse
 
 from api.auth import require_session, get_session_id
@@ -21,7 +21,6 @@ from api.schemas.scb_sync import (
     SCBAMScanResponseDTO,
     SCBAMCommitRequestDTO,
     SCBAMCommitResponseDTO,
-    SCBAMEmailHtmlResponseDTO,
 )
 from api.schemas.portfolio import ActualPortfolioStateDTO
 from tools.portfolio.domain.errors import (

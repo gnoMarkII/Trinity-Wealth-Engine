@@ -1,4 +1,3 @@
-from langsmith import traceable
 import os
 import re
 import subprocess
@@ -32,7 +31,7 @@ class TranscriptUnavailable(Exception):
 
 import json
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 import yaml
 
 

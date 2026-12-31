@@ -7,7 +7,7 @@ Never presents HIP-3 perps (xyz:TSLA) as NASDAQ/NYSE cash equities.
 Cache TTL: 4.0 seconds (prevents polling spam).
 """
 import logging
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 import requests
 
 from tools.market.terminal_v2.application.cache import BROWSER_HEADERS, ThreadSafeTTLCache

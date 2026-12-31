@@ -14,7 +14,6 @@ from tools.market.terminal_v2.domain.models import (
     MacroSeries,
     MarketBreadth,
     MarketValuation,
-    StablecoinItem,
     StablecoinSupplySnapshot,
     ThaiFundFlowSnapshot,
     ThaiRetailGoldQuote,
@@ -209,25 +208,19 @@ def from_domain_breadth(domain: MarketBreadth) -> MarketBreadthResponse:
 
 from tools.market.terminal_v2.domain.models import (
     FinraShortVolumeSnapshot,
-    OptionContract,
     OptionsChainSnapshot,
     OptionsMaxPainResult,
     OptionsPutCallRatios,
     PredictionMarketItem,
-    ReferenceRatePoint,
     ReferenceRateSnapshot,
     SpotEtfFlowSnapshot,
     ThaiBondMarketStats,
     ThaiCorporateBondIssuance,
-    ThaiFundAssetAllocationRow,
     ThaiFundAssetAllocationSnapshot,
-    ThaiPublicDebtComponent,
     ThaiPublicDebtSnapshot,
     ThaiYieldCurveSnapshot,
-    ThaiYieldPoint,
     TreasuryAuctionResult,
     TreasuryYieldCurveSnapshot,
-    TreasuryYieldPoint,
     UsNationalDebtSnapshot,
 )
 

@@ -6,7 +6,7 @@ from core.portfolio.security_identity import is_coop
 from tools.portfolio.adapters.refresh_checks import date_price, note_price, refresh_fx
 from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
-from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort, FundNavData
+from tools.portfolio.ports.thai_fund_port import ThaiFundPricePort
 
 log = get_logger(__name__)
 

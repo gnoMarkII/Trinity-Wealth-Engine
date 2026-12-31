@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from core.logger import get_logger
-from tools.archivist.core import _atomic_write_text, _sanitize_filename
+from tools.archivist.core import _sanitize_filename
 from tools.archivist.vault_audit import scan_vault
 from tools.archivist.artifact_writer import ArtifactWriter
 from tools.archivist.vault_paths import VaultPaths

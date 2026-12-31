@@ -15,13 +15,10 @@ from core.retry import with_retry
 from tools.market.company_data.bootstrap import get_company_data
 from tools.market.company_facts_source import read_company_facts
 from tools.portfolio.domain.constants import (
-    CASH_THB_SYMBOL,
-    CASH_USD_SYMBOL,
-    _FLOAT_EPS,
     FUNDAMENTALS_TTL_SECONDS,
 )
 from tools.portfolio.adapters.refresh_checks import date_price, note_price, refresh_fx
-from tools.portfolio.domain.models import PortfolioState, Holding, _now_iso
+from tools.portfolio.domain.models import PortfolioState, Holding
 from tools.portfolio.ports.price_port import MarketPricePort
 
 log = get_logger(__name__)

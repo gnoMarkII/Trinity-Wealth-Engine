@@ -12,8 +12,6 @@ Decomposed into DAO repositories under `api.db.*`:
 This facade provides 100% backward compatibility for all existing legacy imports and tests.
 """
 import sqlite3
-from contextlib import closing
-from typing import Optional, List, Dict, Any
 
 from api.db.connection import (
     _SCHEMA,

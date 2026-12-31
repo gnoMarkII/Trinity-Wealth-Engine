@@ -10,7 +10,7 @@ import os
 import re
 import uuid
 from decimal import Decimal
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Dict, Any
 
 import pypdf
 
@@ -19,7 +19,6 @@ from core.financial_parsers import extract_financial_decimal, extract_labeled_de
 from core.text_utils import extract_labeled_value
 from tools.portfolio.domain.calculations import (
     validate_reconciliation_invariant,
-    allocate_document_fees_pro_rata,
 )
 from tools.portfolio.domain.errors import TradeReconciliationError
 from tools.portfolio.domain.models import (

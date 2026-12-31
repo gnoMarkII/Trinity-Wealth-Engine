@@ -20,7 +20,7 @@ from schemas.warning_registry import (
     STALE_DATA_DEGRADATION,
     translate_warning,
 )
-from core.text_utils import repair_mojibake, _MOJIBAKE_MARKERS, _repair_mojibake_chunk
+from core.text_utils import repair_mojibake
 
 
 def _join_or_dash(items: list[str]) -> str:

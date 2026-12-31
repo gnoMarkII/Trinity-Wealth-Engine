@@ -18,7 +18,6 @@ from application.investor_essence.errors import (
     IdempotencyConflictError,
     PortfolioConflictError,
     ResourceNotFoundError,
-    ValidationFailedError,
 )
 from application.investor_essence.ports import PortfolioPlanningPort
 from tools.portfolio.bootstrap import build_default_portfolio_dependencies

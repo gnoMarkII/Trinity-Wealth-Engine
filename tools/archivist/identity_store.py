@@ -19,7 +19,6 @@ from filelock import FileLock
 
 from application.knowledge.identity import IdentityReservationPort, NoteIdentity
 from tools.archivist.core import _atomic_write_text
-from tools.archivist.maintenance_guard import assert_write_allowed
 
 log = logging.getLogger(__name__)
 

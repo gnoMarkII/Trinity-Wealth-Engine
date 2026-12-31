@@ -75,8 +75,3 @@ class SCBAMCommitResponseDTO(BaseModel):
     ok: bool = True
     imported_count: int
     state: ActualPortfolioStateDTO
-
-
-class SCBAMEmailHtmlResponseDTO(BaseModel):
-    message_id: str
-    html: str

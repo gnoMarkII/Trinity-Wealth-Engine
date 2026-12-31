@@ -18,7 +18,6 @@ from core.promise_check.scoring import (
     compute_promise_delta_and_slip,
     validate_ledger,
     qkey,
-    qlabel,
     FRAMEWORK_VERSION,
 )
 from application.earnings_call.ports import (

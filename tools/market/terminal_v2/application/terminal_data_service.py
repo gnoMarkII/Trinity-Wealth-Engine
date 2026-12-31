@@ -14,7 +14,7 @@ Modular Architecture:
 """
 from datetime import date
 import logging
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from tools.market.terminal_v2.domain.calculations import (
     auction_age_stale_reason,
@@ -25,7 +25,6 @@ from tools.market.terminal_v2.domain.calculations import (
 from tools.market.terminal_v2.domain.errors import (
     DataUnavailableError,
     InvalidCapabilityError,
-    ProviderError,
 )
 from tools.market.terminal_v2.domain.models import (
     AuctionDemandSnapshot,

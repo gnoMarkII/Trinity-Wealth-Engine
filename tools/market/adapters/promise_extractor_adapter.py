@@ -1,7 +1,5 @@
 """LLM-backed adapter for extracting and resolving earnings promises."""
-import json
 import logging
-import re
 from typing import Any, Dict, List, Optional
 import httpx
 

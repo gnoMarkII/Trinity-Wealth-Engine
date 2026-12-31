@@ -381,7 +381,6 @@ def compute_price_percentile(provider_symbol: str, period: str = "5y") -> Tuple[
     return round(percentile_val, 2), round(zscore_val, 2), PriceSeriesQuality(trading_days=trading_days, is_valid=True)
 
 
-from decimal import Decimal, ROUND_HALF_UP
 from tools.market.market_calendar import (
     get_last_completed_regular_session,
     get_us_market_session_state,

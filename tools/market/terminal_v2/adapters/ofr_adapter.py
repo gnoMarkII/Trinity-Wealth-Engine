@@ -7,7 +7,7 @@ import csv
 import io
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 import requests
 
 from core.logger import get_logger
