@@ -267,7 +267,7 @@
       "owner": "vault-maintenance",
       "reason": "leased reversible metadata repair through ArtifactWriter",
       "target_pattern": "30_Knowledge_Base/**",
-      "test_id": "test_live_file_repair_r3",
+      "test_id": "test_vault_metadata_backfill",
       "expires_on": "2027-09-30"
     },
     {

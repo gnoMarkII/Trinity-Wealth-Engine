@@ -9,7 +9,6 @@
 ### 1. 🏛️ Architecture & Boundary Scanners (มี Unit / AST Test ควบคุม)
 * `scan_vault_writers_r8.py` — AST scanner ตรวจสอบขอบเขตการเขียน Vault (Deny-by-default write boundary) ควบคุมโดย `tests/architecture/test_vault_write_boundaries.py`
 * `scan_vault_writers_r9.py` — ตรวจสอบ Root construction boundaries และ deny-by-default writer inventory ควบคุมโดย `tests/architecture/test_r9_finalization.py`
-* `apply_live_file_repairs_r3.py` — สคริปต์ซ่อมแซมและปรับโครงสร้าง Frontmatter/Metadata ของ Vault ควบคุมโดย `tests/tools/archivist/test_live_file_repair_r3.py`
 * `audit_macro_page_data.py` — ตรวจสอบ AI lineage integrity และข้อมูล Macro page ควบคุมโดย `tests/tools/macro/test_ai_data_lineage.py`
 * `migrate_investor_principles_v2.py` — ตรวจสอบและย้าย Investor Essence principles ควบคุมโดย `tests/unit/investor_essence/test_d9_migration_and_audit.py`
 
