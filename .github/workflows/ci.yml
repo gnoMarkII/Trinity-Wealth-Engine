@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+# ระบบใช้เวลาไทยทั้งเครื่อง ถ้าปล่อยเป็น UTC วันที่จะไม่ตรงกันช่วงเที่ยงคืนถึง 7 โมงเช้า
+env:
+  TZ: Asia/Bangkok
+
 # push ใหม่บน branch เดิมหยุดรอบเก่าที่ยังไม่เสร็จ ยกเว้น main ที่ทุก commit ต้องมีผล
 concurrency:
   group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
