@@ -7,7 +7,6 @@ Baseline Source Citations (For Fallbacks):
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Dict, List, Tuple, Literal
-import math
 
 from langsmith import traceable
 
@@ -21,50 +20,45 @@ from schemas.micro_quant_schemas import (
 )
 from core.equity_analytics.valuation_bands import upside_verdict
 from core.equity_analytics.bank_value import Lender
-from core.equity_analytics.country_risk import THAILAND
-from tools.macro.valuation import _find_dgs10_in_observables, VALUATION_RICH_ERP_THRESHOLD
+from tools.market.forward_dcf.growth import first_year_growth
+from tools.market.forward_dcf.inputs import ForwardInputs
+from tools.market.forward_dcf.per_share import of_one_share
+from tools.market.forward_dcf.rates import as_fractions, find_cost_of_capital, find_market_rates
+from tools.market.forward_dcf.result import forward_result, rates_not_to_use, rates_out_of_domain
+from tools.market.forward_dcf.scenarios import run_forward_scenarios
 from tools.market.reverse_dcf.base_year import find_base_year, place_in_cycle
-from tools.market.reverse_dcf.checks import audit_valuation_sanity, check_the_far_future
+from tools.market.reverse_dcf.checks import check_the_far_future
 from tools.market.reverse_dcf.guards import not_valued_on_cash, rates_make_no_sense
 from tools.market.reverse_dcf.implied import what_the_price_asks_for
 from tools.market.reverse_dcf.inputs import ValueInputs
 from tools.market.reverse_dcf.other_values import is_dcf_excluded_sector
-from tools.market.reverse_dcf.projection import TV_DISCOUNT_YEARS_DEC
-from tools.market.reverse_dcf.rates import (
-    _erp_lineage_flags,
-    _extract_obs_erp,
-    _th_risk_free_observable,
-    calculate_synthetic_credit_rating,
-    cost_of_equity_beta,
-    find_rates,
-    marginal_cost_of_debt,
-)
+from tools.market.reverse_dcf.rates import find_rates
 from tools.market.reverse_dcf.result import value_result
 from tools.market.reverse_dcf.scenarios import expected_growth, find_target, projection_of, run_scenarios
-from tools.market.reverse_dcf.sensitivity import generate_dcf_sensitivity_matrix, move_the_assumptions
+from tools.market.reverse_dcf.sensitivity import move_the_assumptions
 # Not used here: others ask this module for them.
+from tools.market.forward_dcf.growth import _faded_growth_index  # noqa: F401
 from tools.market.reverse_dcf.base_year import classify_company_archetype_and_normalization  # noqa: F401
+from tools.market.reverse_dcf.checks import audit_valuation_sanity  # noqa: F401
 from tools.market.reverse_dcf.other_values import compute_sector_alternative_valuation  # noqa: F401
 from tools.market.reverse_dcf.projection import (  # noqa: F401
     TV_DISCOUNT_YEARS,
     _calculate_per_share_value,
     _growth_reinvestment_rate,
 )
-from tools.market.reverse_dcf.rates import blume_adjusted_beta, capm_erp_pct  # noqa: F401
+from tools.market.reverse_dcf.rates import (  # noqa: F401
+    _erp_lineage_flags,
+    _extract_obs_erp,
+    _th_risk_free_observable,
+    blume_adjusted_beta,
+    calculate_synthetic_credit_rating,
+    capm_erp_pct,
+    cost_of_equity_beta,
+    marginal_cost_of_debt,
+)
+from tools.market.reverse_dcf.sensitivity import generate_dcf_sensitivity_matrix  # noqa: F401
 
 log = get_logger(__name__)
-
-
-def _fed_model_gap_pct(macro_registry: Dict[str, MarketObservable]) -> Optional[float]:
-    """Fed-model yield gap (1/Forward P/E − 10Y), used only as a market-richness signal."""
-    obs = macro_registry.get("obs_erp_gspc")
-    if not obs or not getattr(obs, "is_valid", True):
-        return None
-    try:
-        val = float(obs.value)
-    except (TypeError, ValueError):
-        return None
-    return val if math.isfinite(val) else None
 
 
 def validate_macro_observables_freshness(
@@ -125,28 +119,6 @@ def validate_macro_observables_freshness(
     return is_fresh, invalidation_flags
 
 
-MAX_YEAR1_GROWTH = 0.20
-
-
-def _faded_growth_index(year1_growth: Decimal, terminal_growth: Decimal) -> List[Decimal]:
-    """Cumulative growth index for years 1..5: years 1-2 at the year-1 rate, then a linear fade
-    so that year 5 grows at the terminal rate (no 5-year plateau at a near-term rate)."""
-    step = (year1_growth - terminal_growth) / Decimal("3")
-    rates = [
-        year1_growth,
-        year1_growth,
-        year1_growth - step,
-        year1_growth - (Decimal("2") * step),
-        terminal_growth,
-    ]
-    index: List[Decimal] = []
-    level = Decimal("1")
-    for r in rates:
-        level = level * (Decimal("1") + r)
-        index.append(level)
-    return index
-
-
 @traceable(run_type="parser")
 def compute_dcf_valuation(
     ticker: str,
@@ -173,418 +145,35 @@ def compute_dcf_valuation(
     interest_period_ebit: Optional[float] = None,
 ) -> Tuple[Optional[DCFResult], List[str]]:
     """คำนวณ DCF Multi-Scenario (Bull/Base/Bear) ด้วย Real WACC, Observable Refs, และ Tax Policy Guards"""
-    flags: List[str] = []
-    observable_refs: List[str] = []
-
-    # 1. Guards: excluded sector, negative FCF or missing beta
+    given = ForwardInputs(**locals())  # first of all, while the arguments are the only names here
+    # Guards: excluded sector, negative FCF or missing beta
     if is_dcf_excluded_sector(sector, ticker):
-        flags.append("sector_excluded_from_dcf:dcf")
-        return None, flags
-
+        return None, ["sector_excluded_from_dcf:dcf"]
     if fcf_per_share <= 0:
-        flags.append("negative_fcf_dcf_unavailable:dcf")
-        return None, flags
-
+        return None, ["negative_fcf_dcf_unavailable:dcf"]
     if beta is None and cost_of_equity_beta_override is None:
-        flags.append("beta_unavailable_dcf_unavailable:dcf")
-        return None, flags
-
+        return None, ["beta_unavailable_dcf_unavailable:dcf"]
     if current_price <= 0:
-        return None, flags
+        return None, []
 
-    # Macro Freshness Guard
     is_fresh, freshness_flags = validate_macro_observables_freshness(macro_registry)
-    if not is_fresh:
-        flags.extend(freshness_flags)
-
-    # 2. Dynamic Observable Refs Resolution & Market CAPM
-    if market == "TH":
-        th_rf_obs = _th_risk_free_observable(macro_registry)
-        if th_rf_obs and getattr(th_rf_obs, "is_valid", True):
-            try:
-                risk_free_rate = float(th_rf_obs.value)
-                observable_refs.append(th_rf_obs.observable_id)
-            except ValueError:
-                risk_free_rate = 2.75
-                flags.append("hardcoded_th_risk_free:dcf")
-        else:
-            risk_free_rate = 2.75  # Primary Operational Path
-            flags.append("hardcoded_th_risk_free:dcf")
-
-        th_crp_obs = macro_registry.get("obs_th_crp")
-        if th_crp_obs and getattr(th_crp_obs, "is_valid", True):
-            try:
-                crp = float(th_crp_obs.value)
-                observable_refs.append(th_crp_obs.observable_id)
-            except ValueError:
-                crp = float(THAILAND.risk_premium_pct)
-                flags.append("hardcoded_country_risk_premium:dcf")
-        else:
-            crp = float(THAILAND.risk_premium_pct)
-            flags.append("hardcoded_country_risk_premium:dcf")
-
-        us_erp, erp_id = _extract_obs_erp(macro_registry)
-        if erp_id:
-            observable_refs.append(erp_id)
-        erp_pct = us_erp + crp
-    else:
-        # US Market: Use shared _find_dgs10_in_observables with exclusions
-        dgs10_val, dgs10_id = _find_dgs10_in_observables(list(macro_registry.values()))
-        if dgs10_val is not None:
-            risk_free_rate = dgs10_val
-            if dgs10_id:
-                observable_refs.append(dgs10_id)
-        else:
-            risk_free_rate = 4.25
-            flags.append("hardcoded_us_risk_free:dcf")
-
-        us_erp, erp_id = _extract_obs_erp(macro_registry)
-        if erp_id:
-            observable_refs.append(erp_id)
-        erp_pct = us_erp
-
-    flags.extend(_erp_lineage_flags(erp_id, macro_registry))
-    # Market richness comes from the Fed-model gap, not from the CAPM premium.
-    fed_gap = _fed_model_gap_pct(macro_registry)
-    if fed_gap is not None and fed_gap < (VALUATION_RICH_ERP_THRESHOLD * 100.0):
-        flags.append("rich_market_valuation_low_erp:dcf")
-
-    # Upfront Domain Validation for Decimal fractions
-    rf_dec = Decimal(str(risk_free_rate)) / Decimal("100")
-    erp_dec = Decimal(str(erp_pct)) / Decimal("100")
-    
-    # Tax Policy application: normalize statutory 21% fallback only for US domestic
-    if tax_rate is None or tax_rate <= 0:
-        if market == "US" and is_us_domestic:
-            tax_rate_dec = Decimal("0.21")
-            flags.append("tax_policy:US_FEDERAL_STATUTORY_21PCT")
-        else:
-            tax_rate_dec = Decimal("0.20")
-    else:
-        tax_rate_dec = Decimal(str(tax_rate)) if tax_rate <= 1.0 else (Decimal(str(tax_rate)) / Decimal("100"))
-    
-    beta_dec, beta_flags = cost_of_equity_beta(beta, cost_of_equity_beta_override)
-    flags.extend(beta_flags)
-
-    domain_errors: List[str] = []
-    if not (Decimal("0.0") <= rf_dec <= Decimal("0.20")):
-        domain_errors.append("rate_out_of_domain:rf")
-    if not (Decimal("-0.10") <= erp_dec <= Decimal("0.20")):
-        domain_errors.append("rate_out_of_domain:erp")
-    if not (Decimal("0.0") <= tax_rate_dec <= Decimal("0.60")):
-        domain_errors.append("rate_out_of_domain:tax_rate")
-
+    rates = find_market_rates(given)
+    fractions = as_fractions(given, rates)
+    flags = [*freshness_flags, *rates.flags, *fractions.flags]
+    domain_errors = fractions.out_of_domain()
     if domain_errors:
-        flags.extend(["invalid_rate_scale:dcf"] + domain_errors)
-        return DCFResult(
-            wacc_pct=None,
-            cost_of_equity_pct=None,
-            cost_of_debt_pct=None,
-            risk_free_rate_pct=float(rf_dec * 100),
-            erp_pct=float(erp_dec * 100),
-            observable_refs=observable_refs,
-            scenarios={},
-            valuation_verdict="unavailable",
-            is_actionable=False,
-            actionability_reason=domain_errors[0],
-            invalidation_reasons=["invalid_rate_scale:dcf"] + domain_errors,
-        ), flags
+        return rates_out_of_domain(rates, fractions, domain_errors), [*flags, "invalid_rate_scale:dcf", *domain_errors]
 
-    # 3. Cost of Equity (Ke) & Cost of Debt (Kd) in Decimal fractions
-    ke_dec = rf_dec + (beta_dec * erp_dec)
-    ke = float(ke_dec * 100)
+    capital = find_cost_of_capital(given, rates, fractions)
+    flags.extend(capital.flags)
+    reasons = capital.reasons_not_to_use(fractions, is_fresh)
+    if reasons:
+        return rates_not_to_use(rates, capital, reasons), [*flags, *(f"invalidation:{reason}" for reason in reasons)]
 
-    # Damodaran Synthetic Rating & Cost of Debt Benchmark
-    approx_ebit = (fcf_per_share * (market_cap / current_price)) if (current_price > 0 and fcf_per_share > 0) else None
-    effective_ebit = next((e for e in (interest_period_ebit, ebit, approx_ebit) if e is not None), None)
-    synth_rating, icr_ratio, credit_spread_bps, benchmark_kd = calculate_synthetic_credit_rating(
-        ebit=effective_ebit,
-        interest_expense=interest_expense,
-        total_debt=total_debt,
-        risk_free_rate_pct=risk_free_rate,
-    )
-
-    if total_debt > 0 and interest_expense is not None and interest_expense != 0:
-        raw_kd = (abs(interest_expense) / total_debt) * 100.0
-        kd, kd_floored = marginal_cost_of_debt(raw_kd, benchmark_kd)
-        if not (2.0 <= raw_kd <= 15.0):
-            flags.append("kd_clamped:dcf")
-        elif kd_floored:
-            flags.append("kd_floored_to_marginal:dcf")
-    else:
-        kd = benchmark_kd
-
-    kd_dec = Decimal(str(kd)) / Decimal("100")
-
-    # 4. Capital Structure Weighting (Real WACC)
-    v = market_cap + total_debt if (market_cap is not None and market_cap > 0) else total_debt
-    e_weight_dec = Decimal(str(market_cap / v)) if (market_cap and v > 0) else Decimal("1.0")
-    d_weight_dec = Decimal(str(total_debt / v)) if (total_debt and v > 0) else Decimal("0.0")
-
-    wacc_dec = (e_weight_dec * ke_dec) + (d_weight_dec * kd_dec * (Decimal("1.0") - tax_rate_dec))
-    wacc_pct = round(float(wacc_dec * 100), 2)
-    # Discount at the reported (2 dp) WACC so scenarios and sensitivity grids reconcile exactly.
-    wacc_dec = Decimal(str(wacc_pct)) / Decimal("100")
-
-    # 5. Projection & Gordon Growth Model
-    g_terminal_dec = min(Decimal("0.025"), rf_dec)
-    g_terminal = float(g_terminal_dec)
-
-    # Invalidation checking (Multi-Reason)
-    invalidation_reasons: List[str] = []
-    if erp_dec <= Decimal("0.0"):
-        invalidation_reasons.append("erp_non_positive")
-    if wacc_dec <= (g_terminal_dec + Decimal("0.005")):
-        invalidation_reasons.append("wacc_terminal_spread_insufficient")
-    if ke_dec < rf_dec:
-        invalidation_reasons.append("cost_of_equity_below_risk_free")
-    if not is_fresh:
-        invalidation_reasons.append("macro_inputs_stale_or_misaligned")
-
-    if wacc_dec <= g_terminal_dec:
-        flags.append("wacc_below_terminal_growth:dcf")
-
-    if invalidation_reasons:
-        for r in invalidation_reasons:
-            flags.append(f"invalidation:{r}")
-        return DCFResult(
-            wacc_pct=wacc_pct,
-            cost_of_equity_pct=round(ke, 2),
-            cost_of_debt_pct=round(kd, 2),
-            risk_free_rate_pct=risk_free_rate,
-            erp_pct=erp_pct,
-            observable_refs=observable_refs,
-            scenarios={},  # UNIVERSAL TARGET SUPPRESSION: No distorted targets when invalid
-            valuation_verdict="unavailable",
-            is_actionable=False,
-            actionability_reason=invalidation_reasons[0],
-            invalidation_reasons=invalidation_reasons,
-        ), flags
-
-    # 5.1 Base (year-1) Growth Rate. Analyst revenue consensus first: a forward/trailing EPS
-    # ratio explodes whenever trailing EPS is depressed by one-offs.
-    if consensus_revenue_growth_pct is not None and math.isfinite(consensus_revenue_growth_pct):
-        base_g = max(-0.10, min(MAX_YEAR1_GROWTH, consensus_revenue_growth_pct / 100.0))
-        flags.append("revenue_consensus_base_growth:dcf")
-    elif (
-        forward_eps is not None and trailing_eps is not None
-        and trailing_eps != 0
-        and abs(trailing_eps) > 0.01
-    ):
-        yoy_eps_growth = (forward_eps - trailing_eps) / abs(trailing_eps)
-        base_g = max(-0.10, min(MAX_YEAR1_GROWTH, yoy_eps_growth))
-        flags.append("eps_proxy_base_growth:dcf")
-    else:
-        base_g = 0.05
-        flags.append("generic_base_growth_assumption:dcf")
-
-    # 5.2 Bull Growth Rate (guaranteed > base_g)
-    fcf_cagr_cand = (fcf_cagr_3y / 100.0) if (fcf_cagr_3y is not None and fcf_cagr_3y > 0) else None
-    if fcf_cagr_cand is not None:
-        bull_g = max(base_g + 0.03, min(MAX_YEAR1_GROWTH + 0.05, max(base_g * 1.25, fcf_cagr_cand)))
-    else:
-        bull_g = max(base_g + 0.03, base_g * 1.25 if base_g > 0 else base_g + 0.05)
-
-    # 5.3 Bear Growth Rate (guaranteed < base_g)
-    if base_g > 0:
-        bear_g = max(-0.15, min(base_g - 0.03, base_g * 0.50))
-    else:
-        bear_g = max(-0.25, base_g - 0.05)
-
-    # Explicit runtime guard to guarantee growth ordering
-    if not (bear_g <= base_g <= bull_g):
-        bear_g = min(bear_g, base_g - 0.02)
-        bull_g = max(bull_g, base_g + 0.02)
-
-    # Net cash per share adjustment for Equity Value (Cash - Debt) — Deterministic Decimal math
-    d_zero = Decimal("0")
-    d_one = Decimal("1")
-    d_hundred = Decimal("100")
-    d_million = Decimal("1000000")
-    q1 = Decimal("0.1")
-    q2 = Decimal("0.01")
-
-    cur_price_dec = Decimal(str(current_price))
-    mcap_dec = Decimal(str(market_cap))
-    cash_dec = Decimal(str(cash_and_equivalents))
-    debt_dec = Decimal(str(total_debt))
-    fcf_ps_dec = Decimal(str(fcf_per_share))
-
-    shares_out_dec = (mcap_dec / cur_price_dec) if (cur_price_dec > d_zero and mcap_dec > d_zero) else d_zero
-    # Consolidated FCF includes the minority holders' share of subsidiaries: their claim is
-    # deducted in the bridge like debt (book value; Damodaran's fallback when no market value).
-    minority_dec = Decimal(str(minority_interest)) if (minority_interest and minority_interest > 0) else d_zero
-    if minority_dec > d_zero:
-        flags.append("minority_interest_deducted:dcf")
-    net_cash_ps_dec = d_zero
-    if shares_out_dec > d_zero and (cash_dec > d_zero or debt_dec > d_zero or minority_dec > d_zero):
-        net_cash_ps_dec = (cash_dec - debt_dec - minority_dec) / shares_out_dec
-
-    # Reported FCF is levered (after interest). Discounting at WACC and then subtracting debt
-    # counts the debt twice, so add back after-tax interest to get FCFF before the bridge.
-    if debt_dec > d_zero and shares_out_dec > d_zero:
-        if interest_expense is not None and math.isfinite(interest_expense) and interest_expense != 0:
-            after_tax_interest_ps = (
-                Decimal(str(abs(interest_expense))) * (d_one - tax_rate_dec)
-            ) / shares_out_dec
-            fcf_ps_dec = fcf_ps_dec + after_tax_interest_ps
-        else:
-            flags.append("fcff_interest_unavailable:dcf")
-
-    scenarios: Dict[str, DCFScenario] = {}
-    # EBITDA from the statements (EBIT + D&A of the same period). Without both, exit multiples are
-    # not reported rather than derived from FCF with an invented gross-up.
-    ebitda_ps_dec: Optional[Decimal] = None
-    if (
-        ebit is not None and depreciation is not None and math.isfinite(ebit) and math.isfinite(depreciation)
-        and shares_out_dec > d_zero and (ebit + abs(depreciation)) > 0
-    ):
-        ebitda_ps_dec = (Decimal(str(ebit)) + Decimal(str(abs(depreciation)))) / shares_out_dec
-    else:
-        flags.append("exit_multiple_unavailable:dcf")
-
-    base_pv_fcf_dec = d_zero
-    base_fcf_5_dec = d_zero
-    base_ebitda_5_dec: Optional[Decimal] = None
-    base_tv_undisc_dec = d_zero
-    base_tv_pv_dec = d_zero
-    base_tp_dec: Optional[Decimal] = None
-
-    bull_g_dec = Decimal(str(bull_g))
-    base_g_dec = Decimal(str(base_g))
-    bear_g_dec = Decimal(str(bear_g))
-
-    for key, g_dec in [("bull", bull_g_dec), ("base", base_g_dec), ("bear", bear_g_dec)]:
-        # Mid-Year Discounting Convention: (t - 0.5)
-        growth_index = _faded_growth_index(g_dec, g_terminal_dec)
-        pv_fcf_dec = sum(
-            (
-                (fcf_ps_dec * growth_index[t - 1]) / ((d_one + wacc_dec) ** (Decimal(t) - Decimal("0.5")))
-                for t in range(1, 6)
-            ),
-            d_zero,
-        )
-        fcf_5_dec = fcf_ps_dec * growth_index[-1]
-        ebitda_5_dec = ebitda_ps_dec * growth_index[-1] if ebitda_ps_dec is not None else None
-
-        if wacc_dec > g_terminal_dec:
-            terminal_val_dec = (fcf_5_dec * (d_one + g_terminal_dec)) / (wacc_dec - g_terminal_dec)
-        else:
-            terminal_val_dec = d_zero
-
-        # Mid-year convention: the Gordon TV values flows that, like the explicit ones, arrive mid-year,
-        # so it is discounted 4.5 years (an exit-multiple sale price would be discounted 5).
-        pv_terminal_dec = terminal_val_dec / ((d_one + wacc_dec) ** TV_DISCOUNT_YEARS_DEC)
-        raw_tp_dec = pv_fcf_dec + pv_terminal_dec + net_cash_ps_dec
-        target_price_dec = max(d_zero, raw_tp_dec.quantize(q2, rounding=ROUND_HALF_UP))
-        upside_dec = (((target_price_dec - cur_price_dec) / cur_price_dec) * d_hundred).quantize(q1, rounding=ROUND_HALF_UP)
-        mos_dec = (
-            (((target_price_dec - cur_price_dec) / target_price_dec) * d_hundred).quantize(q1, rounding=ROUND_HALF_UP)
-            if target_price_dec > d_zero
-            else d_zero
-        )
-        implied_exit_ebitda = (
-            float((terminal_val_dec / ebitda_5_dec).quantize(q1, rounding=ROUND_HALF_UP))
-            if (ebitda_5_dec is not None and ebitda_5_dec > d_zero)
-            else None
-        )
-        tot_ebitda_5 = (
-            float(((ebitda_5_dec * shares_out_dec) / d_million).quantize(q2, rounding=ROUND_HALF_UP))
-            if (ebitda_5_dec is not None and shares_out_dec > d_zero)
-            else None
-        )
-        scenarios[key] = DCFScenario(
-            target_price=float(target_price_dec),
-            upside_pct=float(upside_dec),
-            margin_of_safety_pct=float(mos_dec),
-            implied_exit_ebitda_multiple=implied_exit_ebitda,
-            terminal_ebitda=tot_ebitda_5,
-        )
-        if key == "base":
-            base_pv_fcf_dec = pv_fcf_dec
-            base_fcf_5_dec = fcf_5_dec
-            base_ebitda_5_dec = ebitda_5_dec
-            base_tv_undisc_dec = terminal_val_dec
-            base_tv_pv_dec = pv_terminal_dec
-            base_tp_dec = target_price_dec
-
-    # 6. Verdict: same ±15 % upside band as the reverse DCF and the scenario verdicts (policy v2.1.0).
-    #    The 20 % margin-of-safety buy zone is a separate entry signal, not the verdict.
-    if base_tp_dec is not None and cur_price_dec > 0:
-        base_upside_dec = (base_tp_dec - cur_price_dec) / cur_price_dec * Decimal("100")
-        verdict = upside_verdict(float(base_upside_dec))
-    else:
-        verdict = "unavailable"
-
-    # 7. Valuation Sanity Audit & 5x5 Sensitivity Matrix (Institutional Standard)
-    g_terminal_pct = float((g_terminal_dec * d_hundred).quantize(q2, rounding=ROUND_HALF_UP))
-    sanity_audit, audit_flags = audit_valuation_sanity(
-        sum_pv_fcf=float(base_pv_fcf_dec),
-        tv_pv=float(base_tv_pv_dec),
-        tv_undisc=float(base_tv_undisc_dec),
-        last_fcf=float(base_fcf_5_dec),
-        wacc_pct=wacc_pct,
-        terminal_growth_pct=g_terminal_pct,
-        risk_free_rate_pct=risk_free_rate,
-        last_ebitda=float(base_ebitda_5_dec) if base_ebitda_5_dec is not None else None,
-    )
-    flags.extend(audit_flags)
-
-    def _calc_generic_tp(w_d: float, g_d: float) -> float:
-        w_cell = Decimal(str(w_d))
-        g_cell = Decimal(str(g_d))
-        if w_cell <= g_cell:
-            return 0.0
-        cell_index = _faded_growth_index(base_g_dec, g_cell)
-        pf = sum(
-            (
-                (fcf_ps_dec * cell_index[t - 1]) / ((d_one + w_cell) ** (Decimal(t) - Decimal("0.5")))
-                for t in range(1, 6)
-            ),
-            d_zero,
-        )
-        f5 = fcf_ps_dec * cell_index[-1]
-        tv = (f5 * (d_one + g_cell)) / (w_cell - g_cell)
-        ptv = tv / ((d_one + w_cell) ** TV_DISCOUNT_YEARS_DEC)
-        return float(max(d_zero, pf + ptv + net_cash_ps_dec))
-
-    sens_matrix, sens_summary = generate_dcf_sensitivity_matrix(
-        base_wacc_pct=wacc_pct,
-        base_g_pct=g_terminal_pct,
-        current_price=current_price,
-        rf_pct=risk_free_rate,
-        calc_target_price_fn=_calc_generic_tp,
-    )
-
-    result = DCFResult(
-        wacc_pct=wacc_pct,
-        cost_of_equity_pct=float(Decimal(str(ke)).quantize(q2, rounding=ROUND_HALF_UP)),
-        cost_of_debt_pct=float(Decimal(str(kd)).quantize(q2, rounding=ROUND_HALF_UP)),
-        risk_free_rate_pct=risk_free_rate,
-        erp_pct=erp_pct,
-        observable_refs=observable_refs,
-        scenarios=scenarios,
-        valuation_verdict=verdict,
-        is_actionable=True,
-        actionability_reason=None,
-        invalidation_reasons=[],
-        valuation_sanity_audit=sanity_audit,
-        sensitivity_matrix=sens_matrix,
-        sensitivity_summary=sens_summary,
-        discounting_convention="mid_year",
-        synthetic_credit_rating=synth_rating,
-        interest_coverage_ratio=icr_ratio,
-        credit_spread_bps=credit_spread_bps,
-        benchmark_cost_of_debt_pct=benchmark_kd,
-        terminal_ebitda=(
-            float(((base_ebitda_5_dec * shares_out_dec) / d_million).quantize(q2, rounding=ROUND_HALF_UP))
-            if (base_ebitda_5_dec is not None and shares_out_dec > d_zero)
-            else None
-        ),
-        implied_exit_ebitda_multiple=sanity_audit.implied_exit_ebitda_multiple,
-        implied_exit_fcf_multiple=sanity_audit.implied_exit_fcf_multiple,
-    )
-    return result, flags
+    growth, share = first_year_growth(given), of_one_share(given, fractions)
+    scenarios, base = run_forward_scenarios(share, growth, capital)
+    result, audit_flags = forward_result(given, rates, capital, share, growth, scenarios, base)
+    return result, [*flags, growth.flag, *share.flags, *audit_flags]
 
 
 def compute_institutional_reverse_dcf(

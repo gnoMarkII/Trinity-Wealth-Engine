@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKET = ROOT / "tools/market"
-TOOL = MARKET / "equity_quant_tool.py"
+ENTRANCES = tuple(MARKET / f"{name}.py" for name in ("equity_quant_tool", "dcf_valuation", "sector_kpi_engine", "technical"))
 # A part may use the ones before it, never the ones after it.
 ORDER = {
     "equity_analysis": (
@@ -20,6 +20,8 @@ ORDER = {
     "reverse_dcf": (
         "inputs", "rates", "base_year", "projection", "scenarios", "implied", "sensitivity", "checks", "other_values", "guards", "result",
     ),
+    "forward_dcf": ("inputs", "rates", "growth", "per_share", "scenarios", "result"),
+    "tactical": ("levels", "pullback", "volume", "breakout"),
     "scorecard": ("pillars", "valuation_pillar", "readiness", "conviction", "stance", "macro_link", "falsifiers"),
 }
 PARTS = [(package, part) for package, parts in ORDER.items() for part in parts]
@@ -64,7 +66,7 @@ def test_a_part_uses_only_the_ones_before_it(package, part):
     assert used <= set(order[: order.index(part)])
 
 
-@pytest.mark.parametrize("path", [*(p for package in ORDER for p in sorted((MARKET / package).glob("*.py"))), TOOL], ids=lambda p: f"{p.parent.name}-{p.stem}")
+@pytest.mark.parametrize("path", [*(p for package in ORDER for p in sorted((MARKET / package).glob("*.py"))), *ENTRANCES], ids=lambda p: f"{p.parent.name}-{p.stem}")
 def test_no_function_grows_long_again(path):
     long = {
         node.name: node.end_lineno - node.lineno + 1

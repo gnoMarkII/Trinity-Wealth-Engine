@@ -4,8 +4,9 @@ Computes sector-specific operating metrics (SaaS Rule of 40, Retail Working Capi
 Banking ROE/NIM, Semi Gross Margins & CapEx Intensity, Energy FCF Conversion)
 from multi-period financial statements without penalizing unavailable operational data.
 """
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Literal, Optional
 from pydantic import BaseModel, Field
 
 from schemas.micro_quant_schemas import DataStatus
@@ -50,6 +51,195 @@ def _gross_margin_period(
     return latest if ttm is None or has_none_filed else ttm
 
 
+Period = Optional[FinancialAutopsyPeriod]
+Basis = Literal["annual", "quarterly", "ttm", "unknown"]
+
+
+@dataclass(frozen=True)
+class Reports:
+    latest: FinancialAutopsyPeriod
+    before: Period
+    last_twelve_months: Period
+    newest_first: list[FinancialAutopsyPeriod]
+
+    def twelve_months_or_latest(self, *needed: Callable[[Period], Optional[float]], with_sales: bool = False) -> FinancialAutopsyPeriod:
+        """Every figure of one KPI has to come from the same period."""
+        ttm = self.last_twelve_months
+        if ttm and all(figure(ttm) is not None for figure in needed) and (not with_sales or (_revenue(ttm) or 0) > 0):
+            return ttm
+        return self.latest
+
+
+# The figures of one sector, and the points of those that count for its health.
+Judged = tuple[list[SectorKPIItem], list[float]]
+
+
+def _revenue(period: Period) -> Optional[float]:
+    return period.total_revenue if period is not None else None
+
+
+def _capex(period: Period) -> Optional[float]:
+    return period.capital_expenditure
+
+
+def _free_cash_flow(period: Period) -> Optional[float]:
+    return period.free_cash_flow
+
+
+def _operating_cash_flow(period: Period) -> Optional[float]:
+    return period.operating_cash_flow
+
+
+def _period_basis(period: FinancialAutopsyPeriod) -> Basis:
+    return period.period_type if period.period_type in ("annual", "quarterly", "ttm") else "unknown"
+
+
+def _percent(part: Optional[float], whole: Optional[float]) -> Optional[float]:
+    return (part / whole * 100.0) if (part is not None and whole and whole > 0) else None
+
+
+def _item(name: str, value: Optional[float], benchmark: str, unit: str = "%", **more: Any) -> SectorKPIItem:
+    return SectorKPIItem(
+        name=name, value=round(value, 1) if value is not None else None, unit=unit, benchmark=benchmark,
+        status="available" if value is not None else "unavailable", **more,
+    )
+
+
+def _gross_margin(reports: Reports, name: str, benchmark: str) -> tuple[SectorKPIItem, Optional[Decimal]]:
+    """Must use one period basis; a partial TTM gross profit stays unavailable."""
+    source = _gross_margin_period(reports.last_twelve_months, reports.latest)
+    margin = _gross_margin_percent(source.gross_profit, _revenue(source))
+    shown = float(margin.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if margin is not None else None
+    return _item(name, shown, benchmark, period_basis=_period_basis(source)), margin
+
+
+def _financials(reports: Reports) -> Judged:
+    latest, scores = reports.latest, []
+    equity = latest.stockholders_equity or None
+    roe = _percent(latest.net_income, equity)
+    if roe is not None:
+        scores.append(95.0 if roe >= 15.0 else (75.0 if roe >= 10.0 else 45.0))
+    net_margin = _percent(latest.net_income, _revenue(latest))
+    if net_margin is not None:
+        scores.append(90.0 if net_margin >= 30.0 else (75.0 if net_margin >= 20.0 else 45.0))
+    buffer = _percent(equity, latest.total_assets)
+    if buffer is not None:
+        scores.append(90.0 if buffer >= 10.0 else (75.0 if buffer >= 7.0 else 40.0))
+    return [
+        _item("Return on Equity (ROE %)", roe, ">= 12% healthy bank ROE"),
+        _item("Net Profit Margin (%)", net_margin, ">= 25% strong banking margin"),
+        _item("Equity-to-Assets Capital Buffer (%)", buffer, ">= 8% solid capital buffer"),
+    ], scores
+
+
+def _semiconductors(reports: Reports) -> Judged:
+    scores = []
+    gross, margin = _gross_margin(reports, "Gross Margin (%)", ">= 50% fabless/semi moat")
+    if margin is not None:
+        scores.append(95.0 if margin >= Decimal("55.0") else (75.0 if margin >= Decimal("40.0") else 45.0))
+    intensity = _capex_intensity(reports)
+    if intensity is not None:
+        scores.append(90.0 if intensity <= 20.0 else (75.0 if intensity <= 35.0 else 50.0))
+    source = reports.twelve_months_or_latest(_free_cash_flow, _operating_cash_flow)
+    conversion = _percent(_free_cash_flow(source), _operating_cash_flow(source))
+    if conversion is not None:
+        scores.append(90.0 if conversion >= 60.0 else (75.0 if conversion >= 40.0 else 45.0))
+    return [
+        gross,
+        _item("CapEx Intensity (CapEx / Revenue %)", intensity, "< 20% asset-light / 20-35% foundry"),
+        _item("FCF Conversion (FCF / OCF %)", conversion, ">= 50% strong cash conversion"),
+    ], scores
+
+
+def _capex_intensity(reports: Reports) -> Optional[float]:
+    source = reports.twelve_months_or_latest(_capex, with_sales=True)
+    spent = _capex(source)
+    return _percent(abs(spent) if spent is not None else None, _revenue(source))
+
+
+def _real_estate(reports: Reports) -> Judged:
+    latest, scores = reports.latest, []
+    source = reports.twelve_months_or_latest(_operating_cash_flow, with_sales=True)
+    cash_margin = _percent(_operating_cash_flow(source), _revenue(source))
+    if cash_margin is not None:
+        scores.append(90.0 if cash_margin >= 45.0 else (70.0 if cash_margin >= 25.0 else 40.0))
+    paid = abs(latest.dividends_paid) if latest.dividends_paid is not None else None
+    coverage = _percent(paid, _operating_cash_flow(latest))
+    if coverage is not None:
+        scores.append(90.0 if coverage <= 85.0 else (70.0 if coverage <= 100.0 else 35.0))
+    return [
+        _item("Operating Cash Flow Margin (OCF / Revenue %)", cash_margin, ">= 40% strong rental cash flow"),
+        _item("Dividend / OCF Coverage (%)", coverage, "<= 90% sustainable distribution"),
+    ], scores
+
+
+def _software(reports: Reports) -> Judged:
+    """Rule of 40: annual revenue growth and the free cash flow margin, in percent."""
+    scores = []
+    source = reports.twelve_months_or_latest(_free_cash_flow, with_sales=True)
+    cash_margin = _percent(_free_cash_flow(source), _revenue(source))
+    years = [p for p in reports.newest_first if p.period_type not in ("quarterly", "ttm")]
+    this_year, last_year = years[:2] if len(years) >= 2 else (reports.latest, reports.before)
+    sales, sales_before, growth = _revenue(this_year), _revenue(last_year), 0.0
+    if sales_before and sales_before > 0 and sales is not None:
+        growth = ((sales - sales_before) / sales_before) * 100.0
+    rule_of_40 = round(cash_margin + growth, 1) if cash_margin is not None else None
+    if rule_of_40 is not None:
+        scores.append(100.0 if rule_of_40 >= 40.0 else (80.0 if rule_of_40 >= 25.0 else 50.0))
+    gross, margin = _gross_margin(reports, "Subscription / Gross Margin", ">= 70% for pure software")
+    if margin is not None:
+        scores.append(90.0 if margin >= Decimal("70.0") else (70.0 if margin >= Decimal("50.0") else 40.0))
+    return [_item("Rule of 40 (Growth + FCF Margin)", rule_of_40, ">= 40% is Elite SaaS"), gross], scores
+
+
+def _consumer_goods(reports: Reports) -> Judged:
+    latest = reports.latest
+    sales, gross_profit, inventory = _revenue(latest), latest.gross_profit, latest.inventory
+    cost_of_sales = (sales - gross_profit) if (sales and gross_profit) else None
+    days = round((inventory / cost_of_sales) * 365.0, 1) if (inventory and cost_of_sales and cost_of_sales > 0) else None
+    scores = [90.0 if days <= 60.0 else (70.0 if days <= 100.0 else 40.0)] if days is not None else []
+    return [_item("Days Inventory Outstanding (DIO)", days, "< 60 days optimal", unit="days")], scores
+
+
+def _energy_and_industry(reports: Reports) -> Judged:
+    source = reports.twelve_months_or_latest(_free_cash_flow, _operating_cash_flow)
+    conversion = _percent(_free_cash_flow(source), _operating_cash_flow(source))
+    conversion = round(conversion, 1) if conversion is not None else None
+    scores = [95.0 if conversion >= 60.0 else (75.0 if conversion >= 40.0 else 45.0)] if conversion is not None else []
+    return [
+        _item("FCF Conversion (FCF / OCF)", conversion, ">= 60% indicates disciplined CapEx"),
+        _item("CapEx Intensity (CapEx / Revenue)", _capex_intensity(reports), "10-25% typical for E&P"),
+    ], scores
+
+
+def _other_business(reports: Reports) -> Judged:
+    ttm = reports.last_twelve_months
+    told = ttm and (ttm.ebit is not None or ttm.operating_income is not None) and (_revenue(ttm) or 0) > 0
+    source = ttm if told else reports.latest
+    reported = source.operating_income
+    margin = _percent(reported if reported is not None else source.ebit, _revenue(source))
+    scores = [90.0 if margin >= 20.0 else (75.0 if margin >= 10.0 else 40.0)] if margin is not None else []
+    name = "Operating Margin (GAAP)" if reported is not None else "Operating (EBIT) Margin"
+    return [_item(name, margin, ">= 15% healthy", period_basis=_period_basis(source))], scores
+
+
+# The first line with a word of the industry or the sector in it decides.
+SECTORS: tuple[tuple[tuple[str, ...], Callable[[Reports], Judged]], ...] = (
+    (("financial", "bank", "insurance"), _financials),
+    (("semiconductor", "semi", "hardware"), _semiconductors),
+    (("real estate", "reit", "property"), _real_estate),
+    (("tech", "software", "saas", "internet", "cloud"), _software),
+    (("retail", "consumer", "goods", "commerce"), _consumer_goods),
+    (("energy", "oil", "gas", "mining", "utility", "industrial"), _energy_and_industry),
+)
+
+
+def _newest_first(periods: list[FinancialAutopsyPeriod]) -> list[FinancialAutopsyPeriod]:
+    if all(p.fiscal_period_end for p in periods):
+        return sorted(periods, key=lambda p: str(p.fiscal_period_end), reverse=True)
+    return list(periods)  # in financial_autopsy.py the first one is typically the latest
+
+
 def compute_sector_kpis(
     sector: str,
     periods: list[FinancialAutopsyPeriod],
@@ -58,10 +248,7 @@ def compute_sector_kpis(
     ttm_period: Optional[FinancialAutopsyPeriod] = None,
 ) -> SectorKPISummary:
     """Computes declarative sector KPIs from multi-period financial autopsy statements."""
-    san_sec = f"{industry or ''} {sector or ''}".strip().lower()
-    flags: list[str] = []
-
-    if (not periods or len(periods) < 1) and ttm_period is None:
+    if not periods and ttm_period is None:
         return SectorKPISummary(
             sector_name=sector or industry or "Unknown",
             kpis=[],
@@ -69,304 +256,20 @@ def compute_sector_kpis(
             status="unavailable",
             flags=["insufficient_financial_periods"],
         )
-
-    # Ensure periods are ordered newest to oldest
-    has_dates = bool(periods) and all(getattr(p, "fiscal_period_end", None) for p in periods)
-    if has_dates:
-        sorted_periods = sorted(periods, key=lambda p: str(getattr(p, "fiscal_period_end")), reverse=True)
-    else:
-        # If periods[0] has data or no dates, treat periods as either newest-first or oldest-first
-        # In financial_autopsy.py, periods[0] is typically the latest period.
-        sorted_periods = list(periods or [])
-
-    latest = sorted_periods[0] if sorted_periods else ttm_period
-    prev = sorted_periods[1] if len(sorted_periods) >= 2 else None
-
-    def _rev(p: Optional[FinancialAutopsyPeriod]) -> Optional[float]:
-        if p is None:
-            return None
-        v = getattr(p, "total_revenue", None)
-        return v if v is not None else getattr(p, "revenue", None)
-
-    def _capex(p: Optional[FinancialAutopsyPeriod]) -> Optional[float]:
-        if p is None:
-            return None
-        v = getattr(p, "capital_expenditure", None)
-        return v if v is not None else getattr(p, "capex", None)
-
-    def _fcf(p: Optional[FinancialAutopsyPeriod]) -> Optional[float]:
-        if p is None:
-            return None
-        v = getattr(p, "free_cash_flow", None)
-        return v if v is not None else getattr(p, "fcf", None)
-
-    def _ocf(p: Optional[FinancialAutopsyPeriod]) -> Optional[float]:
-        if p is None:
-            return None
-        v = getattr(p, "operating_cash_flow", None)
-        return v if v is not None else getattr(p, "ocf", None)
-
-    def _period_basis(period: Optional[FinancialAutopsyPeriod]) -> Literal["annual", "quarterly", "ttm", "unknown"]:
-        basis = getattr(period, "period_type", None) if period is not None else None
-        return basis if basis in ("annual", "quarterly", "ttm") else "unknown"
-
-    kpis: list[SectorKPIItem] = []
-    scores: list[float] = []
-
-    # 1. Banking / Financial Services / Insurance
-    if any(k in san_sec for k in ("financial", "bank", "insurance")):
-        latest_net_income = getattr(latest, "net_income", None)
-        latest_equity = getattr(latest, "stockholders_equity", None) or getattr(latest, "total_equity", None)
-        latest_rev = _rev(latest)
-        latest_assets = getattr(latest, "total_assets", None)
-
-        # ROE %
-        roe = (latest_net_income / latest_equity * 100.0) if (latest_net_income is not None and latest_equity and latest_equity > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Return on Equity (ROE %)",
-            value=round(roe, 1) if roe is not None else None,
-            unit="%",
-            benchmark=">= 12% healthy bank ROE",
-            status="available" if roe is not None else "unavailable",
-        ))
-        if roe is not None:
-            scores.append(95.0 if roe >= 15.0 else (75.0 if roe >= 10.0 else 45.0))
-
-        # Net Profit Margin %
-        net_margin = (latest_net_income / latest_rev * 100.0) if (latest_net_income is not None and latest_rev and latest_rev > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Net Profit Margin (%)",
-            value=round(net_margin, 1) if net_margin is not None else None,
-            unit="%",
-            benchmark=">= 25% strong banking margin",
-            status="available" if net_margin is not None else "unavailable",
-        ))
-        if net_margin is not None:
-            scores.append(90.0 if net_margin >= 30.0 else (75.0 if net_margin >= 20.0 else 45.0))
-
-        # Equity-to-Assets %
-        eq_assets = (latest_equity / latest_assets * 100.0) if (latest_equity is not None and latest_assets and latest_assets > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Equity-to-Assets Capital Buffer (%)",
-            value=round(eq_assets, 1) if eq_assets is not None else None,
-            unit="%",
-            benchmark=">= 8% solid capital buffer",
-            status="available" if eq_assets is not None else "unavailable",
-        ))
-        if eq_assets is not None:
-            scores.append(90.0 if eq_assets >= 10.0 else (75.0 if eq_assets >= 7.0 else 40.0))
-
-    # 2. Semiconductors / Hardware
-    elif any(k in san_sec for k in ("semiconductor", "semi", "hardware")):
-        # Gross Margin % must use one period basis; a partial TTM GP stays unavailable.
-        gm_src = _gross_margin_period(ttm_period, latest)
-        gm = _gross_margin_percent(getattr(gm_src, "gross_profit", None), _rev(gm_src))
-        gm_value = float(gm.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if gm is not None else None
-        kpis.append(SectorKPIItem(
-            name="Gross Margin (%)",
-            value=gm_value,
-            unit="%",
-            benchmark=">= 50% fabless/semi moat",
-            status="available" if gm is not None else "unavailable",
-            period_basis=_period_basis(gm_src),
-        ))
-        if gm is not None:
-            scores.append(95.0 if gm >= Decimal("55.0") else (75.0 if gm >= Decimal("40.0") else 45.0))
-
-        # CapEx Intensity % (period-matched: prefer TTM)
-        cap_src = ttm_period if (ttm_period and _capex(ttm_period) is not None and (_rev(ttm_period) or 0) > 0) else latest
-        cap_rev = _rev(cap_src)
-        cap_val = _capex(cap_src)
-        capex_int = (abs(cap_val) / cap_rev * 100.0) if (cap_val is not None and cap_rev and cap_rev > 0) else None
-        kpis.append(SectorKPIItem(
-            name="CapEx Intensity (CapEx / Revenue %)",
-            value=round(capex_int, 1) if capex_int is not None else None,
-            unit="%",
-            benchmark="< 20% asset-light / 20-35% foundry",
-            status="available" if capex_int is not None else "unavailable",
-        ))
-        if capex_int is not None:
-            scores.append(90.0 if capex_int <= 20.0 else (75.0 if capex_int <= 35.0 else 50.0))
-
-        # FCF Conversion % (period-matched: prefer TTM)
-        fcf_src = ttm_period if (ttm_period and _fcf(ttm_period) is not None and _ocf(ttm_period) is not None) else latest
-        fcf_val = _fcf(fcf_src)
-        ocf_val = _ocf(fcf_src)
-        fcf_conv = (fcf_val / ocf_val * 100.0) if (fcf_val is not None and ocf_val and ocf_val > 0) else None
-        kpis.append(SectorKPIItem(
-            name="FCF Conversion (FCF / OCF %)",
-            value=round(fcf_conv, 1) if fcf_conv is not None else None,
-            unit="%",
-            benchmark=">= 50% strong cash conversion",
-            status="available" if fcf_conv is not None else "unavailable",
-        ))
-        if fcf_conv is not None:
-            scores.append(90.0 if fcf_conv >= 60.0 else (75.0 if fcf_conv >= 40.0 else 45.0))
-
-    # 3. Real Estate / REITs
-    elif any(k in san_sec for k in ("real estate", "reit", "property")):
-        ocf_src = ttm_period if (ttm_period and _ocf(ttm_period) is not None and (_rev(ttm_period) or 0) > 0) else latest
-        latest_rev = _rev(ocf_src)
-        latest_ocf = _ocf(ocf_src)
-        latest_div = getattr(latest, "dividends_paid", None)
-
-        # OCF Margin %
-        ocf_m = (latest_ocf / latest_rev * 100.0) if (latest_ocf is not None and latest_rev and latest_rev > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Operating Cash Flow Margin (OCF / Revenue %)",
-            value=round(ocf_m, 1) if ocf_m is not None else None,
-            unit="%",
-            benchmark=">= 40% strong rental cash flow",
-            status="available" if ocf_m is not None else "unavailable",
-        ))
-        if ocf_m is not None:
-            scores.append(90.0 if ocf_m >= 45.0 else (70.0 if ocf_m >= 25.0 else 40.0))
-
-        # Dividend / OCF Coverage %
-        div_ocf = _ocf(latest)
-        div_cov = (abs(latest_div) / div_ocf * 100.0) if (latest_div is not None and div_ocf and div_ocf > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Dividend / OCF Coverage (%)",
-            value=round(div_cov, 1) if div_cov is not None else None,
-            unit="%",
-            benchmark="<= 90% sustainable distribution",
-            status="available" if div_cov is not None else "unavailable",
-        ))
-        if div_cov is not None:
-            scores.append(90.0 if div_cov <= 85.0 else (70.0 if div_cov <= 100.0 else 35.0))
-
-    # 4. Technology / SaaS / Software
-    elif any(k in san_sec for k in ("tech", "software", "saas", "internet", "cloud")):
-        # Rule of 40: Annual Revenue Growth YoY % + TTM (or latest annual) FCF Margin %
-        fcf_src = ttm_period if (ttm_period and _fcf(ttm_period) is not None and (_rev(ttm_period) or 0) > 0) else latest
-        fcf_rev = _rev(fcf_src)
-        fcf_val = _fcf(fcf_src)
-        fcf_m = (fcf_val / fcf_rev * 100.0) if (fcf_val is not None and fcf_rev and fcf_rev > 0) else None
-
-        annual_periods = [p for p in sorted_periods if getattr(p, "period_type", None) not in ("quarterly", "ttm")]
-        growth_curr = annual_periods[0] if len(annual_periods) >= 2 else latest
-        growth_prev = annual_periods[1] if len(annual_periods) >= 2 else prev
-        latest_rev_g = _rev(growth_curr)
-        prev_rev_g = _rev(growth_prev)
-        rev_g = 0.0
-        if prev_rev_g and prev_rev_g > 0 and latest_rev_g is not None:
-            rev_g = ((latest_rev_g - prev_rev_g) / prev_rev_g) * 100.0
-
-        rule_of_40 = round((fcf_m or 0.0) + rev_g, 1) if fcf_m is not None else None
-        kpis.append(SectorKPIItem(
-            name="Rule of 40 (Growth + FCF Margin)",
-            value=rule_of_40,
-            unit="%",
-            benchmark=">= 40% is Elite SaaS",
-            status="available" if rule_of_40 is not None else "unavailable",
-        ))
-        if rule_of_40 is not None:
-            scores.append(100.0 if rule_of_40 >= 40.0 else (80.0 if rule_of_40 >= 25.0 else 50.0))
-
-        # Gross Margin uses the TTM period when present; incomplete TTM data stays unavailable.
-        gm_src = _gross_margin_period(ttm_period, latest)
-        gm = _gross_margin_percent(getattr(gm_src, "gross_profit", None), _rev(gm_src))
-        gm_value = float(gm.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)) if gm is not None else None
-        kpis.append(SectorKPIItem(
-            name="Subscription / Gross Margin",
-            value=gm_value,
-            unit="%",
-            benchmark=">= 70% for pure software",
-            status="available" if gm is not None else "unavailable",
-            period_basis=_period_basis(gm_src),
-        ))
-        if gm is not None:
-            scores.append(90.0 if gm >= Decimal("70.0") else (70.0 if gm >= Decimal("50.0") else 40.0))
-
-    # 5. Retail / Consumer / Goods
-    elif any(k in san_sec for k in ("retail", "consumer", "goods", "commerce")):
-        latest_rev = _rev(latest)
-        latest_gp = getattr(latest, "gross_profit", None)
-        inv = getattr(latest, "inventory", None)
-        cogs = (latest_rev - latest_gp) if (latest_rev and latest_gp) else None
-        
-        dio = None
-        if inv and cogs and cogs > 0:
-            dio = round((inv / cogs) * 365.0, 1)
-
-        kpis.append(SectorKPIItem(
-            name="Days Inventory Outstanding (DIO)",
-            value=dio,
-            unit="days",
-            benchmark="< 60 days optimal",
-            status="available" if dio is not None else "unavailable",
-        ))
-        if dio is not None:
-            scores.append(90.0 if dio <= 60.0 else (70.0 if dio <= 100.0 else 40.0))
-
-    # 6. Energy / Industrial / Commodity
-    elif any(k in san_sec for k in ("energy", "oil", "gas", "mining", "utility", "industrial")):
-        conv_src = ttm_period if (ttm_period and _fcf(ttm_period) is not None and _ocf(ttm_period) is not None) else latest
-        latest_ocf = _ocf(conv_src)
-        latest_fcf = _fcf(conv_src)
-
-        fcf_conv = None
-        if latest_ocf and latest_ocf > 0 and latest_fcf is not None:
-            fcf_conv = round((latest_fcf / latest_ocf) * 100.0, 1)
-
-        kpis.append(SectorKPIItem(
-            name="FCF Conversion (FCF / OCF)",
-            value=fcf_conv,
-            unit="%",
-            benchmark=">= 60% indicates disciplined CapEx",
-            status="available" if fcf_conv is not None else "unavailable",
-        ))
-        if fcf_conv is not None:
-            scores.append(95.0 if fcf_conv >= 60.0 else (75.0 if fcf_conv >= 40.0 else 45.0))
-
-        # CapEx Intensity
-        cap_src = ttm_period if (ttm_period and _capex(ttm_period) is not None and (_rev(ttm_period) or 0) > 0) else latest
-        latest_capex = _capex(cap_src)
-        latest_rev = _rev(cap_src)
-        capex_int = None
-        if latest_rev and latest_rev > 0 and latest_capex is not None:
-            capex_int = round((abs(latest_capex) / latest_rev) * 100.0, 1)
-
-        kpis.append(SectorKPIItem(
-            name="CapEx Intensity (CapEx / Revenue)",
-            value=capex_int,
-            unit="%",
-            benchmark="10-25% typical for E&P",
-            status="available" if capex_int is not None else "unavailable",
-        ))
-
-    # 7. General / Default Sector
-    else:
-        ebit_src = (
-            ttm_period
-            if (
-                ttm_period
-                and (getattr(ttm_period, "ebit", None) is not None or getattr(ttm_period, "operating_income", None) is not None)
-                and (_rev(ttm_period) or 0) > 0
-            )
-            else latest
-        )
-        latest_op_inc = getattr(ebit_src, "operating_income", None)
-        latest_ebit = latest_op_inc if latest_op_inc is not None else getattr(ebit_src, "ebit", None)
-        latest_rev = _rev(ebit_src)
-        ebit_m = (latest_ebit / latest_rev * 100.0) if (latest_ebit is not None and latest_rev and latest_rev > 0) else None
-        kpis.append(SectorKPIItem(
-            name="Operating Margin (GAAP)" if latest_op_inc is not None else "Operating (EBIT) Margin",
-            value=round(ebit_m, 1) if ebit_m is not None else None,
-            unit="%",
-            benchmark=">= 15% healthy",
-            status="available" if ebit_m is not None else "unavailable",
-            period_basis=_period_basis(ebit_src),
-        ))
-        if ebit_m is not None:
-            scores.append(90.0 if ebit_m >= 20.0 else (75.0 if ebit_m >= 10.0 else 40.0))
-
-    health_score = round(sum(scores) / len(scores), 1) if scores else None
-
+    newest_first = _newest_first(periods or [])
+    reports = Reports(
+        latest=newest_first[0] if newest_first else ttm_period,
+        before=newest_first[1] if len(newest_first) >= 2 else None,
+        last_twelve_months=ttm_period,
+        newest_first=newest_first,
+    )
+    words = f"{industry or ''} {sector or ''}".strip().lower()
+    judge = next((judge for keys, judge in SECTORS if any(key in words for key in keys)), _other_business)
+    kpis, scores = judge(reports)
     return SectorKPISummary(
         sector_name=sector or industry or "General",
         kpis=kpis,
-        sector_health_score=health_score,
-        status="available" if kpis else "partial",
-        flags=flags,
+        sector_health_score=round(sum(scores) / len(scores), 1) if scores else None,
+        status="available",
+        flags=[],
     )
