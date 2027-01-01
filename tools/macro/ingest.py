@@ -33,6 +33,8 @@ def _fetch_price_once(symbol: str) -> tuple[float | None, float | None, str | No
     # Read value and observation date from the same bar. fast_info has no
     # observation timestamp, so stamping its price with today's date is unsafe.
     hist = ticker.history(period="5d", auto_adjust=False, timeout=_FETCH_TIMEOUT)
+    if hist.empty:  # on a holiday Yahoo has no five days of a future, such as gold, but does have the month
+        hist = ticker.history(period="1mo", auto_adjust=False, timeout=_FETCH_TIMEOUT)
     if hist.empty:
         return None, None, None
     closes = hist["Close"].dropna()

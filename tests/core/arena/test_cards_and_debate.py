@@ -42,6 +42,17 @@ def test_a_fair_value_far_from_the_price_comes_with_a_warning():
     assert [warned(u) for u in (-100, -70, 20, 100, 1318)] == [1, 0, 0, 0, 1]
 
 
+@pytest.mark.parametrize("model, analysts, warned", [
+    (21, -1, "ถูก"), (20, -1, None), (21, 0, None), (-21, 21, "แพง"), (-21, 20, None), (-20, 21, None),
+    (-30, -10, None), (40, 30, None), (None, -30, None), (40, None, None),
+])
+def test_a_model_against_the_analysts_comes_with_a_warning(model, analysts, warned):
+    values = {"fair_value_upside_pct": model, "analyst_upside_pct": analysts}
+    found = Research({k: None if v is None else D(v) for k, v in values.items()}, topics={"statements": {"revenue_usd_m_2025": D(9)}})
+    warnings = make_card("T1", "Test", "Tech", {}, [], found).warnings
+    assert [f"หุ้น{warned}" in w for w in warnings] == ([True] if warned else [])
+
+
 def test_warnings_leave_out_values_that_mean_nothing_for_a_bank():
     found = Research({"fcf_margin_pct": D(-5)}, frozenset({"fcf_margin_pct"}))
     assert make_card("B", "Bank", "Banks", {}, [], found).warnings == ()

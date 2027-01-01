@@ -49,6 +49,14 @@ def test_market_snapshot_preserves_bar_date_and_previous_price(monkeypatch, snap
         assert 'ma' not in observable.metadata
 
 
+def test_a_future_without_five_days_on_a_holiday_is_read_from_the_month(monkeypatch):
+    month = pd.DataFrame({'Close': [76.36, 80.87]}, index=pd.to_datetime(['2026-12-30', '2026-12-31']))
+    ticker = Mock()
+    ticker.history.side_effect = lambda period, **_: month if period == '1mo' else pd.DataFrame()
+    monkeypatch.setattr(ingest.yf, 'Ticker', lambda symbol: ticker)
+    assert ingest._fetch_price_once('CL=F') == (80.87, 76.36, '2026-12-31')
+
+
 def test_empty_market_history_never_fabricates_observation_date(monkeypatch):
     ticker = Mock()
     ticker.history.return_value = pd.DataFrame()

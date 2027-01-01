@@ -128,8 +128,20 @@ _CHECKS = (
 )
 
 
+def _model_against_analysts(values: Mapping[str, Value]) -> List[str]:
+    """Analysts nearly always expect a rise, so any fall they expect counts, but a rise only when it is large."""
+    model, analysts = values.get("fair_value_upside_pct"), values.get("analyst_upside_pct")
+    if model is None or analysts is None:
+        return []
+    if model > 20 and analysts < 0:
+        return ["แบบจำลองบอกว่าหุ้นถูก แต่นักวิเคราะห์คาดว่าราคาจะลง ต้องบอกว่าเชื่อฝ่ายไหนเพราะอะไร"]
+    if model < -20 and analysts > 20:
+        return ["แบบจำลองบอกว่าหุ้นแพง แต่นักวิเคราะห์คาดว่าราคาจะขึ้นมาก ต้องบอกว่าเชื่อฝ่ายไหนเพราะอะไร"]
+    return []
+
+
 def oddities(values: Mapping[str, Value]) -> List[str]:
-    return [message for name, check in _CHECKS if (message := check(values.get(name)))]
+    return [*_model_against_analysts(values), *(message for name, check in _CHECKS if (message := check(values.get(name))))]
 
 
 @dataclass(frozen=True)
