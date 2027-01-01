@@ -34,6 +34,9 @@ MIN_INTERVAL_SECONDS = 0.13  # SEC allows 10 requests a second
 END_TOLERANCE_DAYS = 10
 # Fewer net-income filers than this means the answer is not the full list.
 MIN_FILERS = 3000
+# Most companies file a year's accounts between February and April of the next year.
+ALL_FILED_FROM = (5, 1)  # month, day
+LARGEST_FILER_DROP = 0.1  # accounts are not withdrawn, so a year still being filed only grows
 
 # Each metric lists the tags companies use for it, preferred first.
 YEARLY_TAGS: Dict[str, Tuple[str, ...]] = {
@@ -327,8 +330,11 @@ class SecFramesAdapter:
             if fetched_on >= date(year + 2, 1, 1) or fetched_on == as_of:
                 return stored["tags"]
         tags = self._fetch_year(year)
-        if year < as_of.year and len(tags["NetIncomeLoss"]) < MIN_FILERS:
-            raise ScreenerDataError(f"SEC returned only {len(tags['NetIncomeLoss'])} companies for {year}")
+        filers = len(tags["NetIncomeLoss"])
+        known = len(stored["tags"].get("NetIncomeLoss", {})) if stored else 0
+        needed = MIN_FILERS if as_of >= date(year + 1, *ALL_FILED_FROM) else known * (1 - LARGEST_FILER_DROP)
+        if filers < needed:
+            raise ScreenerDataError(f"SEC returned only {filers} companies for {year}")
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({"fetched_on": as_of.isoformat(), "tags": tags}, separators=(",", ":"))
         _atomic_write_to(path, payload)

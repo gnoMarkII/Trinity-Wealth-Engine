@@ -472,6 +472,47 @@ def test_sec_short_list_is_refused_and_not_stored(tmp_path):
     assert not list(tmp_path.glob("*.json"))
 
 
+def sec_with_filers(filers):
+    """SEC answers with a number of companies per year; 3,000 for years not named."""
+
+    def get_json(url):
+        answer = sec_answers(url)
+        if answer and "/NetIncomeLoss/" in url:
+            year = int(url.split("CY")[1][:4])
+            fact = answer["data"][0]
+            answer["data"] = [{**fact, "cik": cik} for cik in range(1, filers.get(year, sec.MIN_FILERS) + 1)]
+        return answer
+
+    return get_json
+
+
+def test_sec_year_that_just_ended_may_still_be_short(tmp_path):
+    filers = {2026: 500, 2027: 0}
+    adapter = sec.SecFramesAdapter(tmp_path, sec_with_filers(filers))
+    for day in (date(2027, 1, 1), date(2027, 4, 30)):
+        assert [r.fiscal_end.year for r in adapter.fetch_histories(["AAA"], day)["AAA"].rows] == [2021, 2022, 2023, 2024, 2025, 2026]
+    with pytest.raises(ScreenerDataError, match="only 500 companies for 2026"):
+        adapter.fetch_histories(["AAA"], date(2027, 5, 1))
+
+
+def test_sec_earlier_year_must_be_complete_in_january(tmp_path):
+    with pytest.raises(ScreenerDataError, match="only 500 companies for 2025"):
+        sec.SecFramesAdapter(tmp_path, sec_with_filers({2025: 500})).fetch_histories(["AAA"], date(2027, 1, 1))
+
+
+def test_sec_year_still_being_filed_never_shrinks(tmp_path):
+    filers = {2026: 1000}
+    adapter = sec.SecFramesAdapter(tmp_path, sec_with_filers(filers))
+    adapter.fetch_histories(["AAA"], date(2027, 2, 1))
+    stored = (tmp_path / "2026.json").read_bytes()
+    filers[2026] = 899
+    with pytest.raises(ScreenerDataError, match="only 899 companies for 2026"):
+        adapter.fetch_histories(["AAA"], date(2027, 2, 2))
+    assert (tmp_path / "2026.json").read_bytes() == stored
+    filers[2026] = 1500
+    assert adapter.fetch_histories(["AAA"], date(2027, 2, 3))
+
+
 def test_sec_needs_an_identity(tmp_path, monkeypatch):
     monkeypatch.delenv("SEC_EDGAR_USER_AGENT", raising=False)
     with pytest.raises(ScreenerDataError, match="SEC_EDGAR_USER_AGENT"):
