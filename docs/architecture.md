@@ -44,7 +44,7 @@ Domain models/calculations  <---  outbound ports
 
 ## Transaction ownership
 
-`api/db/repositories/*` execute SQL only. `api/db/adapters.py` supports both
+`api/db/repositories/*` execute SQL only. `api/db/adapters/` supports both
 standalone legacy calls and connection-bound adapters. A `DbUnitOfWork` exposes
 bound `jobs`, `kanban`, `notebooklm`, notification `outbox`, and the typed
 `earnings_call_workflow` adapter; each is cached for the lifetime of the UoW

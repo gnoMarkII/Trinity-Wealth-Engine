@@ -10,6 +10,7 @@ Asserts layer boundaries and dependency directions using AST parsing:
 """
 import ast
 import os
+import re
 from pathlib import Path
 import subprocess
 import pytest
@@ -549,18 +550,31 @@ def test_db_uow_exposes_typed_workflow_boundary_without_dynamic_dao_proxy():
 
 def test_insider_sync_adapter_receives_provider_from_composition_root():
     """SQLite infrastructure must not instantiate the yfinance provider itself."""
-    adapter_path = PROJECT_ROOT / "api" / "db" / "adapters.py"
-    imports = _get_imports(adapter_path)
+    adapter_paths = sorted((PROJECT_ROOT / "api" / "db" / "adapters").glob("*.py"))
+    assert any("class SqliteInsiderSyncAdapter" in path.read_text(encoding="utf-8-sig") for path in adapter_paths)
     forbidden = [
         imported
-        for _, imported in imports
+        for path in adapter_paths
+        for _, imported in _get_imports(path)
         if imported == "tools.market.adapters.insider_provider"
         or imported.startswith("tools.market.adapters.insider_provider.")
     ]
     assert not forbidden, "SQLite adapter constructs a concrete insider provider: " + ", ".join(forbidden)
 
-    source = adapter_path.read_text(encoding="utf-8-sig")
-    assert "YFinanceInsiderHistoryAdapter" not in source
+    assert not any("YFinanceInsiderHistoryAdapter" in path.read_text(encoding="utf-8-sig") for path in adapter_paths)
+
+
+def test_sqlite_adapters_are_imported_from_their_package():
+    """One way in: what a test puts in the package's place counts for everybody."""
+    package = PROJECT_ROOT / "api" / "db" / "adapters"
+    around = [
+        path.relative_to(PROJECT_ROOT).as_posix()
+        for layer in ("agents", "api", "application", "core", "schemas", "scripts", "tools", "validators")
+        for path in (PROJECT_ROOT / layer).rglob("*.py")
+        if path.parent != package
+        and any(module.startswith("api.db.adapters.") for module in re.findall(r"(?:from|import) +([\w.]+)", path.read_text(encoding="utf-8-sig")))
+    ]
+    assert not around, "import it from api.db.adapters instead"
 
 
 def test_no_unallowed_sys_modules_in_production():

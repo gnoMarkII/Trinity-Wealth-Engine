@@ -757,7 +757,7 @@
       "expires_on": "2027-09-30"
     },
     {
-      "source": "api/db/adapters.py",
+      "source": "api/db/adapters/institutional.py",
       "profile": "external_runtime",
       "owner": "api-persistence",
       "reason": "persists immutable institutional source artifact blobs outside vault",
