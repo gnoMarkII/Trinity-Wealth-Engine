@@ -33,6 +33,9 @@
   * `compare <run_a> <run_b>` — เทียบผลสองรอบรายตัว
   * ผลอยู่ที่ `data/valuation_harness/runs/<เวลา>_<โหมด>/` (`summary.json`, `report.md`) ควบคุมโดย `tests/unit/market/test_valuation_sanity.py`
 
+### 3.6 💼 Portfolio History
+* `compact_portfolio_history.py` — แปลงไฟล์ประวัติพอร์ตเป็นแบบที่ไม่เก็บรายการซื้อขายซ้ำ (`check` ลองกับสำเนา, `apply` ใช้จริง, `expand` แปลงกลับก่อนย้อนไปใช้โค้ดเก่า) ควบคุมโดย `tests/unit/portfolio/test_portfolio_history_format.py`
+
 ### 4. 🛠️ Development & Schema Management
 * `generate_golden_manifests.py` — เครื่องมืออัปเดต API Route Contract และ Database Schema Manifests (ดูรายละเอียดใน `AGENTS.md`)
 * `export_openapi.py` — ส่งออก OpenAPI Specification สำหรับ Frontend Type Generation (`npm --prefix web run check:types`)

@@ -150,29 +150,20 @@ def _broker_runtime_state(path: Path) -> dict[str, Any]:
 
 
 def _portfolio_runtime_state(path: Path) -> dict[str, Any]:
+    # Imported here: the package pulls in the whole portfolio, which a restore does not need.
+    from tools.portfolio.history_codec import select_events
+
     if not path.is_file():
         return {"present": False}
     with _read_only_connection(path) as conn:
         try:
-            rows = conn.execute(
-                "SELECT event_id, portfolio_id, sequence, event_type, payload_json, occurred_at "
-                "FROM portfolio_events ORDER BY portfolio_id, sequence"
-            ).fetchall()
+            stored = select_events(conn, "ORDER BY portfolio_id, sequence")
         except sqlite3.Error:
             tables = [str(row[0]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()]
             return {"present": True, "schema_compatible": False, "tables": tables}
     streams: dict[str, list[dict[str, Any]]] = {}
-    for row in rows:
-        streams.setdefault(str(row[1]), []).append(
-            {
-                "event_id": str(row[0]),
-                "portfolio_id": str(row[1]),
-                "sequence": int(row[2]),
-                "event_type": str(row[3]),
-                "payload": json.loads(str(row[4])),
-                "occurred_at": str(row[5]),
-            }
-        )
+    for event in stored:
+        streams.setdefault(event["portfolio_id"], []).append(event)
     stream_state: dict[str, Any] = {}
     for portfolio_id, events in streams.items():
         state: dict[str, Any] = {}

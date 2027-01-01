@@ -11,6 +11,7 @@ import pytest
 from tools.archivist.vault_paths import VaultPaths
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.models import PortfolioState
+from tools.portfolio.history_codec import select_events
 from tools.portfolio.transaction_store import PortfolioTransactionStore
 from tools.portfolio.transactional_repository import TransactionalPortfolioRepository
 
@@ -126,8 +127,13 @@ def test_state_checkpoint_agrees_with_the_full_one_without_reading_old_events(
     full = store.checkpoint(PID)
 
     decoded: list[int] = []
-    decode = store._decode_events
-    monkeypatch.setattr(store, "_decode_events", lambda rows: decoded.extend(r["sequence"] for r in rows) or decode(rows))
+
+    def watched(*args: Any) -> list[dict[str, Any]]:
+        events = select_events(*args)
+        decoded.extend(event["sequence"] for event in events)
+        return events
+
+    monkeypatch.setattr("tools.portfolio.transaction_store.select_events", watched)
     quick = store.state_checkpoint(PID)
     assert (quick.sequence, quick.state_hash) == (full.sequence, full.state_hash)
     assert decoded == [3, 4]

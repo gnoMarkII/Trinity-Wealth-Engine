@@ -18,14 +18,17 @@ from typing import Any, Iterator, Mapping, Optional
 
 from tools.archivist.runtime_layout import runtime_root_for
 from tools.archivist.vault_paths import VaultPaths
+from tools.portfolio.history_codec import (
+    CARRIES_LEDGER,
+    canonical as _canonical,
+    encode_payload,
+    ensure_schema,
+    select_events,
+)
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def _canonical(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,7 @@ class PortfolioTransactionStore:
                     BEGIN SELECT RAISE(ABORT, 'cash flow events are append-only'); END;
                 """
             )
+            ensure_schema(conn)
 
     def append_event(
         self,
@@ -160,7 +164,6 @@ class PortfolioTransactionStore:
         if not isinstance(payload, Mapping):
             raise TypeError("portfolio transaction payload must be a mapping")
         event_id = str(event_id or f"evt_{uuid.uuid4().hex}")
-        payload_json = _canonical(dict(payload))
         now = _utc_now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -182,9 +185,11 @@ class PortfolioTransactionStore:
                     f"portfolio transaction conflict for {portfolio_id}: expected sequence {expected_sequence}, actual {current}"
                 )
             sequence = current + 1
+            stored, ledger_hash = encode_payload(conn, payload)
             conn.execute(
-                "INSERT INTO portfolio_events(event_id, portfolio_id, sequence, event_type, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (event_id, portfolio_id, sequence, event_type, payload_json, now),
+                "INSERT INTO portfolio_events(event_id, portfolio_id, sequence, event_type, payload_json, occurred_at,"
+                " ledger_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (event_id, portfolio_id, sequence, event_type, stored, now, ledger_hash),
             )
             for related in related_events or []:
                 related_type = str(related.get("event_type") or "").strip()
@@ -302,10 +307,8 @@ class PortfolioTransactionStore:
         # A snapshot holds the whole portfolio, so only one is in memory at a time.
         for sequence in sequences:
             with self._connect() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM portfolio_events WHERE portfolio_id=? AND sequence=?", (pid, sequence)
-                ).fetchall()
-            yield from self._decode_events(rows)
+                events = select_events(conn, "WHERE portfolio_id=? AND sequence=?", (pid, sequence))
+            yield from events
 
     def get_cash_flow_event(self, portfolio_id: str, idempotency_key: str) -> Optional[dict[str, Any]]:
         with self._connect() as conn:
@@ -440,15 +443,14 @@ class PortfolioTransactionStore:
 
     def events(self, portfolio_id: str, *, through_sequence: Optional[int] = None) -> list[dict[str, Any]]:
         """Return the full decoded stream; cost grows with history, so state reads must use ``replay``."""
-        query = "SELECT * FROM portfolio_events WHERE portfolio_id=?"
+        query = "WHERE portfolio_id=?"
         params: list[Any] = [str(portfolio_id)]
         if through_sequence is not None:
             query += " AND sequence <= ?"
             params.append(int(through_sequence))
         query += " ORDER BY sequence ASC"
         with self._connect() as conn:
-            rows = conn.execute(query, params).fetchall()
-        return self._decode_events(rows)
+            return select_events(conn, query, params)
 
     def _events_since_latest_snapshot(
         self,
@@ -465,7 +467,7 @@ class PortfolioTransactionStore:
         """
         bound = "" if through_sequence is None else " AND sequence <= ?"
         bound_params: list[Any] = [] if through_sequence is None else [int(through_sequence)]
-        ledger_filter = " AND json_type(payload_json, '$.ledger_rows') IS NOT NULL" if require_ledger else ""
+        ledger_filter = f" AND {CARRIES_LEDGER}" if require_ledger else ""
         pid = str(portfolio_id)
         with self._connect() as conn:
             anchor = conn.execute(
@@ -475,27 +477,11 @@ class PortfolioTransactionStore:
                 + " ORDER BY sequence DESC LIMIT 1",
                 [pid, *bound_params],
             ).fetchone()
-            rows = conn.execute(
-                "SELECT * FROM portfolio_events WHERE portfolio_id=? AND sequence >= ?"
-                + bound
-                + " ORDER BY sequence ASC",
+            return select_events(
+                conn,
+                "WHERE portfolio_id=? AND sequence >= ?" + bound + " ORDER BY sequence ASC",
                 [pid, int(anchor["sequence"]) if anchor else 0, *bound_params],
-            ).fetchall()
-        return self._decode_events(rows)
-
-    @staticmethod
-    def _decode_events(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
-        return [
-            {
-                "event_id": str(row["event_id"]),
-                "portfolio_id": str(row["portfolio_id"]),
-                "sequence": int(row["sequence"]),
-                "event_type": str(row["event_type"]),
-                "payload": json.loads(str(row["payload_json"])),
-                "occurred_at": str(row["occurred_at"]),
-            }
-            for row in rows
-        ]
+            )
 
     def replay(self, portfolio_id: str, *, through_sequence: Optional[int] = None) -> dict[str, Any]:
         state: dict[str, Any] = {}
