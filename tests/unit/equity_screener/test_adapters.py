@@ -417,6 +417,35 @@ def test_sec_bank_revenue_is_interest_plus_fees():
     assert [r.revenue for r in sec.build_history(bank, 1).rows] == [40, 41, 42]
 
 
+FEES = "RevenueFromContractWithCustomerExcludingAssessedTax"
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ({FEES: yearly(4, 5, 6)}, [40, 41, 42]),  # only the fees are tagged as sales
+        ({"Revenues": yearly(4, 5, 6)}, [40, 41, 42]),  # some even call the fees total revenue
+        ({"Revenues": yearly(70, 75, 80)}, [70, 75, 80]),  # interest before its cost is counted too
+        ({"Revenues": yearly(45, 35, 47)}, [45, 35, 47]),  # above in one year, below in another: its own total
+        ({FEES: yearly(40, 41, 42)}, [40, 41, 42]),
+    ],
+)
+def test_sec_bank_revenue_is_not_only_its_fees(line, expected):
+    bank = facts(
+        NetIncomeLoss=yearly(20, 20, 20), Assets=yearly(1000, 1000, 1000),
+        InterestIncomeExpenseNet=yearly(30, 30, 30), NoninterestIncome=yearly(10, 11, 12), **line,
+    )
+    assert [r.revenue for r in sec.build_history(bank, 1).rows] == expected
+
+
+def test_sec_fees_are_kept_when_bank_income_is_not_known_for_every_year():
+    bank = facts(
+        NetIncomeLoss=yearly(20, 20, 20), Assets=yearly(1000, 1000, 1000),
+        InterestIncomeExpenseNet=yearly(30, 30, 30), NoninterestIncome=yearly(10, 11), **{FEES: yearly(4, 5, 6)},
+    )
+    assert [r.revenue for r in sec.build_history(bank, 1).rows] == [4, 5, 6]
+
+
 def sec_answers(url):
     if url == sec.TICKERS_URL:
         return {"0": {"ticker": "AAA", "cik_str": 1}}

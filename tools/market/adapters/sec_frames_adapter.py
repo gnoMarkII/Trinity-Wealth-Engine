@@ -180,9 +180,14 @@ def _fill_in(columns: Dict[str, List[Optional[Decimal]]], total_revenue_known: b
         before_interest = _combine(columns["pretax_income"], columns["interest_expense"])
         if _known(before_interest) > _known(columns["operating_income"]):
             columns["operating_income"] = before_interest
-    if None in columns["revenue"]:
-        banking = _combine(columns["net_interest_income"], columns["noninterest_income"])
-        if None not in banking:
+    banking = _combine(columns["net_interest_income"], columns["noninterest_income"])
+    if None not in banking:
+        sales = columns["revenue"]
+        # Many banks tag only their fees as sales, and some even as "Revenues".
+        only_fees = any(_exceeds(b, s, PARTIAL_SALES_GAP) for b, s in zip(banking, sales)) and not any(
+            _exceeds(s, b, PARTIAL_SALES_GAP) for b, s in zip(banking, sales)
+        )
+        if None in sales or only_fees:
             columns["revenue"] = banking
 
 
