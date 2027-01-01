@@ -139,7 +139,6 @@ def test_domain_layer_isolation():
         PROJECT_ROOT / "core" / "sandbox",
         PROJECT_ROOT / "core" / "news_digest",
         PROJECT_ROOT / "core" / "roundtable",
-        PROJECT_ROOT / "core" / "governance",
         PROJECT_ROOT / "core" / "macro",
         PROJECT_ROOT / "core" / "resilience",
         PROJECT_ROOT / "core" / "arena",

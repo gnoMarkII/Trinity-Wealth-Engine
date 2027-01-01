@@ -19,7 +19,6 @@ from .router_advisory import (
 from .router_funds import (
     router as funds_router,
     get_fund_constituents_endpoint,
-    get_portfolio_look_through_endpoint,
 )
 from .router_pvd_allocation import (
     router as pvd_allocation_router,
@@ -33,12 +32,10 @@ from .router_pvd_allocation import (
 )
 from .router_macro import (
     router as macro_router,
-    get_latest_portfolio,
     get_macro_dashboard,
     get_macro_indicator_series,
     get_news_funnel_pending,
     get_news_funnel_filtered,
-    delete_news_funnel_pending,
     get_economic_calendar,
     get_portfolio_calendar,
 )
@@ -84,8 +81,6 @@ from .router_extensions import (
     get_actual_journal,
     append_journal_endpoint,
     get_actual_performance,
-    trigger_performance_snapshot,
-    trigger_performance_snapshot_all,
 )
 
 router = APIRouter(dependencies=[Depends(require_session)])

@@ -15,7 +15,6 @@ from api.dependencies import (
     get_macro_service,
     get_portfolio_calendar_service,
     get_sector_rotation_service,
-    get_macro_vintage_service,
     get_thai_hard_data_service,
 )
 from api.error_mapping import handle_domain_exceptions as handle_portfolio_exceptions
@@ -28,8 +27,6 @@ from api.schemas import (
     DigestReadStateRequestDTO,
     DigestReadStateResponseDTO,
     EconomicCalendarDTO,
-    MacroAsOfRowDTO,
-    MacroVintageWalkResponseDTO,
     MacroDashboardDTO,
     MacroIndicatorSeriesDTO,
     MacroNotebookLMExportRequestDTO,
@@ -39,17 +36,14 @@ from api.schemas import (
     NewsFunnelFilteredItemDTO,
     NewsFunnelPendingItemDTO,
     PortfolioCalendarDTO,
-    PortfolioDTO,
     ThaiHardDataRecordRequestDTO,
     ThaiHardDataSnapshotDTO,
     macro_dashboard_dto_from_raw,
-    portfolio_dto_from_raw,
 )
 from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
 from application.macro.sector_rotation_service import SectorRotationApplicationService
 from application.macro.thai_hard_data_service import ThaiHardDataApplicationService
-from application.macro.vintage_service import MacroVintageApplicationService
 from api.schemas.sector_rotation import (
     SectorRotationHistoryDTO,
     SectorRotationResponseDTO,
@@ -137,16 +131,6 @@ _NO_STRATEGY_DETAIL = (
 )
 
 
-@router.get("/api/portfolio/latest", response_model=PortfolioDTO)
-def get_latest_portfolio(
-    service: MacroApplicationService = Depends(get_macro_service),
-) -> PortfolioDTO:
-    try:
-        return portfolio_dto_from_raw(service.latest_portfolio())
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=_NO_STRATEGY_DETAIL) from exc
-
-
 @router.get("/api/macro/dashboard", response_model=MacroDashboardDTO)
 def get_macro_dashboard(
     service: MacroApplicationService = Depends(get_macro_service),
@@ -155,19 +139,6 @@ def get_macro_dashboard(
         return macro_dashboard_dto_from_raw(service.dashboard())
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=_NO_STRATEGY_DETAIL) from exc
-
-
-@router.get("/api/macro/reports/{strategy_report_id}", response_model=MacroDashboardDTO)
-def get_macro_report_by_id(
-    strategy_report_id: str,
-    service: MacroApplicationService = Depends(get_macro_service),
-) -> MacroDashboardDTO:
-    try:
-        return macro_dashboard_dto_from_raw(service.report_by_id(strategy_report_id))
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail={"code": "macro_report_not_found", "message": str(exc)}) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail={"code": "macro_report_integrity_failure"}) from exc
 
 
 @router.get("/api/macro/indicators/{indicator_id}/series", response_model=MacroIndicatorSeriesDTO)
@@ -198,14 +169,6 @@ def get_news_funnel_filtered(
     service: MacroApplicationService = Depends(get_macro_service),
 ) -> list[NewsFunnelFilteredItemDTO]:
     return [NewsFunnelFilteredItemDTO.model_validate(item) for item in service.filtered_news()]
-
-
-@router.delete("/api/macro/news_funnel/pending/{event_id}")
-def delete_news_funnel_pending(
-    event_id: str,
-    service: MacroApplicationService = Depends(get_macro_service),
-) -> dict:
-    return service.reject_news(event_id)
 
 
 @router.get("/api/portfolio/calendar", response_model=PortfolioCalendarDTO)
@@ -432,43 +395,6 @@ def update_digest_read_state(
     except Exception as exc:
         logger.exception("Failed to update digest read state: %s", exc)
         raise HTTPException(status_code=500, detail="Failed to update read state due to an internal error.") from exc
-
-
-@router.get(
-    "/api/macro/vintage-walk",
-    response_model=MacroVintageWalkResponseDTO,
-    summary="Point-in-Time Macro Vintage Walk & Subsequent Revision (Chapter 6 & App H)",
-)
-def get_macro_vintage_walk_endpoint(
-    cutoff_date: Optional[str] = Query(None, description="Point-in-time cutoff date YYYY-MM-DD"),
-    service: MacroVintageApplicationService = Depends(get_macro_vintage_service),
-) -> MacroVintageWalkResponseDTO:
-    """Calculates Point-in-Time Macro Vintage As-Of values and subsequent revisions without look-ahead bias."""
-    target_cutoff = cutoff_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    walk = service.get_vintage_walk(cutoff_date=target_cutoff)
-    rows = [
-        MacroAsOfRowDTO(
-            series_id=r.series_id,
-            observation_date=r.observation_date,
-            cutoff_date=r.cutoff_date,
-            selected_vintage_date=r.selected_vintage_date,
-            asof_value=float(r.asof_value) if r.asof_value is not None else None,
-            latest_vintage_date=r.latest_vintage_date,
-            latest_value=float(r.latest_value) if r.latest_value is not None else None,
-            revision_after_cutoff=float(r.revision_after_cutoff) if r.revision_after_cutoff is not None else None,
-            unit=r.unit,
-            seasonal_adjustment=r.seasonal_adjustment,
-            status=r.status,
-            evidence_label=r.evidence_label,
-        )
-        for r in walk
-    ]
-    return MacroVintageWalkResponseDTO(
-        cutoff_date=target_cutoff,
-        rows=rows,
-        total_series_count=len(rows),
-        status="REVIEW_REQUIRED",
-    )
 
 
 # ---------------------------------------------------------------------------

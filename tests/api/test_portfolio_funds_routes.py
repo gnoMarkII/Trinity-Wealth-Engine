@@ -117,25 +117,6 @@ def test_get_fund_constituents_not_found(authed_client):
         app.dependency_overrides.pop(get_fund_look_through_service, None)
 
 
-def test_get_portfolio_look_through_success(authed_client, mock_look_through_dto):
-    from api.main import app
-    mock_svc = MagicMock()
-    mock_svc.get_portfolio_look_through_dto.return_value = mock_look_through_dto
-    app.dependency_overrides[get_fund_look_through_service] = lambda: mock_svc
-
-    try:
-        resp = authed_client.get("/api/portfolio/default/look-through")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["portfolio_id"] == "default"
-        assert len(data["holdings_exposure"]) == 1
-        assert data["holdings_exposure"][0]["ticker"] == "MSFT"
-        assert len(data["sector_exposure"]) == 1
-        assert data["sector_exposure"][0]["is_crowded"] is True
-    finally:
-        app.dependency_overrides.pop(get_fund_look_through_service, None)
-
-
 def _sample_perf_dto(symbol: str = "KT70/30-NT", is_stale: bool = False) -> FundPerformanceDTO:
     return FundPerformanceDTO(
         symbol=symbol,

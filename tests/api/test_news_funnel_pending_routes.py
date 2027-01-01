@@ -34,38 +34,12 @@ def test_get_and_delete_news_funnel_pending(authed_client, monkeypatch):
 
     monkeypatch.setattr(news_funnel_store, "get_pending_high_impact_events", lambda store_path=None: mock_events)
 
-    rejected_list = []
-    def mock_update_status(rejected_ids=None, synthesized_ids=None, store_path=None):
-        if rejected_ids:
-            rejected_list.extend(rejected_ids)
-            for ev in mock_events[:]:
-                if ev["event_id"] in rejected_ids:
-                    mock_events.remove(ev)
-
-    monkeypatch.setattr(news_funnel_store, "update_events_status", mock_update_status)
-    monkeypatch.setattr("api.news_funnel_cards.upsert_news_funnel_card", lambda period, pending: None)
-
-    # 1. GET pending items
     response = authed_client.get("/api/macro/news_funnel/pending")
     assert response.status_code == 200
     data = response.json()
     assert len(data) == 2
     assert data[0]["event_id"] == "ev-101"
     assert data[1]["event_id"] == "ev-102"
-
-    # 2. DELETE (Reject) ev-101
-    del_resp = authed_client.delete("/api/macro/news_funnel/pending/ev-101")
-    assert del_resp.status_code == 200
-    del_data = del_resp.json()
-    assert del_data["ok"] is True
-    assert del_data["remaining_count"] == 1
-    assert rejected_list == ["ev-101"]
-
-    # 3. GET again should show remaining
-    response2 = authed_client.get("/api/macro/news_funnel/pending")
-    assert response2.status_code == 200
-    assert len(response2.json()) == 1
-    assert response2.json()[0]["event_id"] == "ev-102"
 
 
 def test_get_news_funnel_filtered(authed_client, monkeypatch):

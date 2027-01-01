@@ -5,10 +5,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
-from fastapi.testclient import TestClient
 
 from api.auth import require_session
-from api.dependencies import get_portfolio_service
 from api.main import app
 from api.workers.portfolio_snapshot_worker import PortfolioDailySnapshotWorker
 from core.market_calendar import BANGKOK_TZ
@@ -240,28 +238,6 @@ async def test_worker_lifecycle():
 
     await worker.stop()
     assert not worker._running
-
-
-def test_router_performance_snapshot_all_endpoint():
-    """Test POST /api/portfolio/actual/performance/snapshot-all endpoint."""
-    mock_service = MagicMock(spec=PortfolioService)
-    mock_service.list_portfolios.return_value = [
-        PortfolioMeta(id="default", name="Default Portfolio", is_default=True, created_at=_now_iso())
-    ]
-    mock_service.get_structured_performance_history.return_value = []
-    mock_service.record_performance_snapshot.return_value = "Recorded snapshot"
-
-    app.dependency_overrides[get_portfolio_service] = lambda: mock_service
-    client = TestClient(app)
-
-    try:
-        response = client.post("/api/portfolio/actual/performance/snapshot-all?refresh_prices=false&force=true")
-        assert response.status_code == 200
-        data = response.json()
-        assert "default" in data
-        assert data["default"] == "Recorded snapshot"
-    finally:
-        app.dependency_overrides.pop(get_portfolio_service, None)
 
 
 def test_statements_are_refreshed_once_a_day():

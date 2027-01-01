@@ -84,14 +84,6 @@ class InMemorySignoffRepo:
         self.signoffs_by_packet[key] = row
         return dict(row)
 
-    def list_signoffs(self, limit: int = 30, portfolio_id: Optional[str] = None) -> list[dict[str, Any]]:
-        if portfolio_id:
-            res = [v for k, v in self.signoffs.items() if k[0] == portfolio_id]
-        else:
-            res = list(self.signoffs.values())
-        return res[:limit]
-
-
 def test_build_morning_packet_review_required():
     signoff_repo = InMemorySignoffRepo()
     store = InMemoryThesisStore()

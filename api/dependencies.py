@@ -65,8 +65,6 @@ from application.equity.screener_service import EquityScreenerService
 from application.equity.stock_buzz_service import StockBuzzService
 from application.macro.economic_calendar_service import EconomicCalendarService
 from application.macro.service import MacroApplicationService, PortfolioCalendarApplicationService
-from application.macro.card_service import NewsFunnelCardApplicationService
-from api.db.legacy_adapter import LegacyNewsFunnelCardAdapter, NewsFunnelPromptAdapter
 from application.notebooklm.ports import NotebookLMDispatchPort, NotebookLMBinaryPort
 from tools.content.notebooklm.adapters.filesystem import (
     FilesystemManifestAdapter,
@@ -504,14 +502,10 @@ def get_asset_resolver() -> MarketAssetResolverAdapter:
 def get_macro_service() -> MacroApplicationService:
     """Compose Macro read-model ports at the application boundary."""
     strategy = StrategyVaultAdapter(vault_path=_get_vault_path())
-    card_service = NewsFunnelCardApplicationService(
-        storage=LegacyNewsFunnelCardAdapter(),
-        prompt=NewsFunnelPromptAdapter(),
-    )
     return MacroApplicationService(
         strategy=strategy,
         indicators=IndicatorSeriesAdapter(strategy),
-        news_funnel=NewsFunnelStoreAdapter(card_sync=card_service.upsert),
+        news_funnel=NewsFunnelStoreAdapter(),
     )
 
 
@@ -1289,17 +1283,6 @@ def get_estimate_ledger_service():
     from application.equity.estimate_service import EstimateLedgerApplicationService
     from api.db.adapters import SqliteInstitutionalLedgerRepositoryAdapter
     return EstimateLedgerApplicationService(ledger_repository=SqliteInstitutionalLedgerRepositoryAdapter())
-
-
-@lru_cache(maxsize=1)
-def get_task_routing_service():
-    """Dependency provider for TaskRoutingGovernanceService (Chapter 1)."""
-    from application.governance.routing_service import TaskRoutingGovernanceService
-    from tools.storage.json_state_store_adapter import JsonDirectoryStateStoreAdapter
-
-    audit_root = os.environ.get("AUDIT_STATE_DIR")
-    routing_dir = (Path(audit_root) / "routing") if audit_root else Path("data/audit_state/routing")
-    return TaskRoutingGovernanceService(audit_store=JsonDirectoryStateStoreAdapter(routing_dir))
 
 
 @lru_cache(maxsize=1)

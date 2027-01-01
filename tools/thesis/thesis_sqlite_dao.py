@@ -477,29 +477,3 @@ def get_signoff(
             (portfolio_id, review_date),
         ).fetchone()
     return _decode_signoff(row) if row else None
-
-
-def list_signoffs(
-    conn: sqlite3.Connection,
-    limit: int = 30,
-    portfolio_id: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    """List historical approvals, preserving NULL for evidence absent in legacy rows."""
-    conn.row_factory = sqlite3.Row
-    if portfolio_id:
-        rows = conn.execute(
-            """
-            SELECT * FROM pm_review_signoffs WHERE portfolio_id=?
-            ORDER BY review_date DESC, signed_off_at_utc DESC, rowid DESC LIMIT ?
-            """,
-            (portfolio_id, limit),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT * FROM pm_review_signoffs
-            ORDER BY review_date DESC, signed_off_at_utc DESC, rowid DESC LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
-    return [_decode_signoff(row) for row in rows]

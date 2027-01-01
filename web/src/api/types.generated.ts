@@ -933,40 +933,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/actual/performance/snapshot": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Trigger Performance Snapshot */
-        post: operations["trigger_performance_snapshot_api_portfolio_actual_performance_snapshot_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolio/actual/performance/snapshot-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Trigger Performance Snapshot All */
-        post: operations["trigger_performance_snapshot_all_api_portfolio_actual_performance_snapshot_all_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/macro/sector-rotation/latest": {
         parameters: {
             query?: never;
@@ -1035,23 +1001,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/latest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Latest Portfolio */
-        get: operations["get_latest_portfolio_api_portfolio_latest_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/macro/dashboard": {
         parameters: {
             query?: never;
@@ -1061,23 +1010,6 @@ export interface paths {
         };
         /** Get Macro Dashboard */
         get: operations["get_macro_dashboard_api_macro_dashboard_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/macro/reports/{strategy_report_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Macro Report By Id */
-        get: operations["get_macro_report_by_id_api_macro_reports__strategy_report_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1132,23 +1064,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/macro/news_funnel/pending/{event_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete News Funnel Pending */
-        delete: operations["delete_news_funnel_pending_api_macro_news_funnel_pending__event_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1379,26 +1294,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/macro/vintage-walk": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Point-in-Time Macro Vintage Walk & Subsequent Revision (Chapter 6 & App H)
-         * @description Calculates Point-in-Time Macro Vintage As-Of values and subsequent revisions without look-ahead bias.
-         */
-        get: operations["get_macro_vintage_walk_endpoint_api_macro_vintage_walk_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/macro/thailand/hard-data": {
         parameters: {
             query?: never;
@@ -1490,26 +1385,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/factor-exposure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Chapter 8 Factor Exposure & Missing Price Invariant Snapshot
-         * @description Returns Chapter 8 Gross/Net Exposure, Long/Short breakdown, and 1-Factor Beta.
-         */
-        get: operations["get_factor_exposure_endpoint_api_portfolio_factor_exposure_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/portfolio/funds/search": {
         parameters: {
             query?: never;
@@ -1582,26 +1457,6 @@ export interface paths {
          * @description Returns look-through constituent holdings and sector distributions for a Thai mutual fund or PVD symbol.
          */
         get: operations["get_fund_constituents_endpoint_api_portfolio_funds__symbol__constituents_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolio/{portfolio_id}/look-through": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get portfolio-wide look-through overlap and true economic exposure
-         * @description Calculates cross-fund equity overlaps, true sector allocations, and hidden concentration caps for a portfolio.
-         */
-        get: operations["get_portfolio_look_through_endpoint_api_portfolio__portfolio_id__look_through_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1729,23 +1584,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/dime/staged/{scan_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Staged Endpoint */
-        get: operations["get_staged_endpoint_api_portfolio_dime_staged__scan_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/portfolio/dime/commit/{scan_id}": {
         parameters: {
             query?: never;
@@ -1865,23 +1703,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/wealthx/staged/{scan_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Staged Endpoint */
-        get: operations["get_staged_endpoint_api_portfolio_wealthx_staged__scan_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/portfolio/wealthx/commit/{scan_id}": {
         parameters: {
             query?: never;
@@ -1984,23 +1805,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/portfolio/scb/staged/{scan_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Staged Endpoint */
-        get: operations["get_staged_endpoint_api_portfolio_scb_staged__scan_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/portfolio/scb/commit/{scan_id}": {
         parameters: {
             query?: never;
@@ -2063,23 +1867,6 @@ export interface paths {
         put?: never;
         /** Scan Email Endpoint */
         post: operations["scan_email_endpoint_api_portfolio_arr_gold_scan_email_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/portfolio/arr-gold/staged/{scan_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Staged Endpoint */
-        get: operations["get_staged_endpoint_api_portfolio_arr_gold_staged__scan_id__get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2773,26 +2560,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/equity/{ticker}/estimates-ledger": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Estimates Ledger
-         * @description Retrieves immutable chronological revision trail of estimates for a ticker.
-         */
-        get: operations["get_estimates_ledger_api_equity__ticker__estimates_ledger_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/equity/{ticker}": {
         parameters: {
             query?: never;
@@ -3053,40 +2820,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/market/macro/series/{series_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch macroeconomic time series from keyless FRED mirror */
-        get: operations["get_macro_series_api_v2_market_macro_series__series_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/perps/quote/{symbol}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch synthetic perpetuals quote from Hyperliquid L1 clearinghouse */
-        get: operations["get_perps_quote_api_v2_market_perps_quote__symbol__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v2/market/thailand/valuation": {
         parameters: {
             query?: never;
@@ -3113,23 +2846,6 @@ export interface paths {
         };
         /** Fetch market breadth (gainers/losers/unchanged) from Settrade */
         get: operations["get_market_breadth_api_v2_market_thailand_breadth_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/equity/short-volume/{symbol}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch FINRA consolidated daily short sale volume */
-        get: operations["get_equity_short_volume_api_v2_market_equity_short_volume__symbol__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3172,40 +2888,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/market/equity/put-call-ratios/{symbol}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Calculate Put/Call volume and OI ratios for a specific or nearest expiry */
-        get: operations["get_equity_put_call_ratios_api_v2_market_equity_put_call_ratios__symbol__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/macro/nyfed/rates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch NY Fed overnight benchmark reference rates and pair spreads */
-        get: operations["get_nyfed_reference_rates_api_v2_market_macro_nyfed_rates_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v2/market/macro/treasury/yield-curve": {
         parameters: {
             query?: never;
@@ -3223,23 +2905,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v2/market/macro/treasury/auctions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch completed US Treasury auctions from Fiscal Data API */
-        get: operations["get_treasury_auctions_api_v2_market_macro_treasury_auctions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v2/market/macro/treasury/debt": {
         parameters: {
             query?: never;
@@ -3249,57 +2914,6 @@ export interface paths {
         };
         /** Fetch daily close Debt to the Penny snapshots from US Treasury */
         get: operations["get_treasury_debt_api_v2_market_macro_treasury_debt_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/thailand/fund-asset-allocation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch Thai mutual fund industry asset class distribution from SEC Thailand */
-        get: operations["get_thai_fund_allocation_api_v2_market_thailand_fund_asset_allocation_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/thailand/bonds/market": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch Thai domestic bond market overview statistics from SEC Thailand */
-        get: operations["get_thai_bonds_market_api_v2_market_thailand_bonds_market_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/thailand/bonds/issuance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch Thai corporate bond offering statistics from SEC Thailand */
-        get: operations["get_thai_bonds_issuance_api_v2_market_thailand_bonds_issuance_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3334,74 +2948,6 @@ export interface paths {
         };
         /** Fetch Thai Government Bond Model Yield Curve from ThaiBMA */
         get: operations["get_thai_yield_curve_api_v2_market_thailand_yield_curve_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/signals/prediction-markets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch active prediction markets and implied odds from Polymarket */
-        get: operations["get_prediction_markets_api_v2_market_signals_prediction_markets_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/crypto/etf-flows/{asset}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch US Spot ETF net flows and issuer breakdown for BTC or ETH */
-        get: operations["get_spot_etf_flows_api_v2_market_crypto_etf_flows__asset__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/crypto/stablecoins": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch global USD stablecoin circulating supply and 7d/30d growth metrics from DeFiLlama */
-        get: operations["get_stablecoin_supply_api_v2_market_crypto_stablecoins_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/crypto/benchmark": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch Bitcoin spot price benchmark, returns, and BTC/Gold valuation ratio */
-        get: operations["get_crypto_benchmark_api_v2_market_crypto_benchmark_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3521,40 +3067,6 @@ export interface paths {
         };
         /** Fetch latest US Treasury auction demand metrics and moving average of prior 8 completed auctions */
         get: operations["get_treasury_auction_demand_api_v2_market_macro_treasury_auction_demand_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/equity/sec/financials/{symbol}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch SEC company-filed XBRL facts and calculated pure financial ratios */
-        get: operations["get_sec_financials_api_v2_market_equity_sec_financials__symbol__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v2/market/equity/sec/insider-trades/{symbol}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Fetch SEC Form 4 parsed insider transactions and 90-day net buying ratio */
-        get: operations["get_sec_insider_trades_api_v2_market_equity_sec_insider_trades__symbol__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4316,26 +3828,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/manager/pm-review/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Signoff History
-         * @description Retrieves historical morning review sign-offs.
-         */
-        get: operations["get_signoff_history_api_manager_pm_review_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/thesis/catalyst-exceptions": {
         parameters: {
             query?: never;
@@ -4400,26 +3892,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/thesis/{ticker}/as-of": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Thesis As Of
-         * @description Time-travel query: returns the active thesis in effect at a historical point in time.
-         */
-        get: operations["get_thesis_as_of_api_thesis__ticker__as_of_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/thesis/{ticker}/readings": {
         parameters: {
             query?: never;
@@ -4454,186 +3926,6 @@ export interface paths {
          * @description Saves a figure the company published and returns the rules as they now read.
          */
         post: operations["enter_company_figure_api_thesis__ticker__figures_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/thesis/evaluate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Evaluate Watchdog Scan
-         * @description Manually triggers watchdog evaluation for active theses.
-         */
-        post: operations["evaluate_watchdog_scan_api_thesis_evaluate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/thesis/synthesize/{ticker}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Synthesize Thesis For Ticker
-         * @description Synthesizes structured thesis and 3-pillar falsifiers for a ticker.
-         */
-        post: operations["synthesize_thesis_for_ticker_api_thesis_synthesize__ticker__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/thesis/batch-synthesize": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Batch Synthesize Portfolio Theses
-         * @description Batch-synthesizes theses for all uncovered assets in the portfolio.
-         */
-        post: operations["batch_synthesize_portfolio_theses_api_thesis_batch_synthesize_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/thesis/earnings-bridge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Generate Earnings Bridge
-         * @description Calculates deterministic reported-vs-expected driver bridge with math invariant validation.
-         */
-        post: operations["generate_earnings_bridge_api_thesis_earnings_bridge_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/governance/route-task": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Route Task
-         * @description Evaluates the Six-Condition Test and selects the execution surface.
-         */
-        post: operations["route_task_api_governance_route_task_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/governance/routing-ledger": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Routing Ledger
-         * @description Retrieves immutable audit history of all routed tasks.
-         */
-        get: operations["get_routing_ledger_api_governance_routing_ledger_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/resilience/routine-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Routine Status
-         * @description Returns freshness report and late/missed run status for the morning review.
-         */
-        get: operations["get_routine_status_api_resilience_routine_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/resilience/heartbeat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record Heartbeat
-         * @description Records an automated worker routine execution heartbeat.
-         */
-        post: operations["record_heartbeat_api_resilience_heartbeat_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/resilience/routine-history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Routine History
-         * @description Retrieves full audit log of all scheduled routine runs.
-         */
-        get: operations["get_routine_history_api_resilience_routine_history_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8750,19 +8042,6 @@ export interface components {
              */
             symbols: string[];
         };
-        /** BatchSynthesizeRequestDTO */
-        BatchSynthesizeRequestDTO: {
-            /**
-             * Portfolio Id
-             * @default default
-             */
-            portfolio_id: string;
-            /**
-             * Dry Run
-             * @default false
-             */
-            dry_run: boolean;
-        };
         /** Body_analyze_pvd_upload_api_portfolio_pvd_analyze_upload_post */
         Body_analyze_pvd_upload_api_portfolio_pvd_analyze_upload_post: {
             /** File */
@@ -9588,54 +8867,6 @@ export interface components {
             prior_claim_id?: string | null;
             /** As Of Utc */
             as_of_utc?: string | null;
-        };
-        /** CryptoBenchmarkResponse */
-        CryptoBenchmarkResponse: {
-            /**
-             * Symbol
-             * @default BTC
-             */
-            symbol: string;
-            /** Price Usd */
-            price_usd?: number | null;
-            /** Change 24H Pct */
-            change_24h_pct?: number | null;
-            /** Change 7D Pct */
-            change_7d_pct?: number | null;
-            /** Gold Price Usd */
-            gold_price_usd?: number | null;
-            /** Btc Gold Ratio */
-            btc_gold_ratio?: number | null;
-            /**
-             * As Of Date
-             * @default
-             */
-            as_of_date: string;
-            /**
-             * Fetched At
-             * @default 0
-             */
-            fetched_at: number;
-            /**
-             * Source
-             * @default Market Benchmark
-             */
-            source: string;
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /**
-             * Stale Reason
-             * @default
-             */
-            stale_reason: string;
-            /**
-             * Limitations
-             * @default
-             */
-            limitations: string;
         };
         /** CryptoMacroLiquidityResponse */
         CryptoMacroLiquidityResponse: {
@@ -10766,58 +9997,6 @@ export interface components {
             /** Thesis Reconciliation Narrative */
             thesis_reconciliation_narrative: string;
         };
-        /** EarningsBridgeDriverDTO */
-        EarningsBridgeDriverDTO: {
-            /** Name */
-            name: string;
-            /** Category */
-            category: string;
-            /** Impact Value */
-            impact_value: string;
-            /**
-             * Unit
-             * @default USD
-             */
-            unit: string;
-            /**
-             * Narrative
-             * @default
-             */
-            narrative: string;
-        };
-        /** EarningsBridgeRequestDTO */
-        EarningsBridgeRequestDTO: {
-            /** Ticker */
-            ticker: string;
-            /** Period */
-            period: string;
-            /** As Of Date */
-            as_of_date?: string | null;
-            /** Revenue Reported */
-            revenue_reported: string;
-            /** Revenue Consensus */
-            revenue_consensus: string;
-            /** Eps Reported */
-            eps_reported: string;
-            /** Eps Consensus */
-            eps_consensus: string;
-            /**
-             * Revenue Unit
-             * @default USD_M
-             */
-            revenue_unit: string;
-            /**
-             * Eps Unit
-             * @default USD
-             */
-            eps_unit: string;
-            /** Ebit Margin Reported */
-            ebit_margin_reported?: string | null;
-            /** Ebit Margin Consensus */
-            ebit_margin_consensus?: string | null;
-            /** Revenue Drivers */
-            revenue_drivers?: components["schemas"]["EarningsBridgeDriverDTO"][] | null;
-        };
         /** EarningsCallListResponse */
         EarningsCallListResponse: {
             /** Ticker */
@@ -11609,56 +10788,6 @@ export interface components {
             /** Alignment Note */
             alignment_note?: string | null;
         };
-        /**
-         * EstimateRecordDTO
-         * @description Immutable belief or consensus estimate record.
-         */
-        EstimateRecordDTO: {
-            /** Estimate Id */
-            estimate_id: string;
-            /** Ticker */
-            ticker: string;
-            /** Period */
-            period: string;
-            /** Metric Name */
-            metric_name: string;
-            /** Estimate Type */
-            estimate_type: string;
-            /** Value */
-            value: string;
-            /**
-             * Unit
-             * @default USD_M
-             */
-            unit: string;
-            /**
-             * As Of Utc
-             * @default
-             */
-            as_of_utc: string;
-            /**
-             * Reason Code
-             * @default baseline
-             */
-            reason_code: string;
-            /** Prior Record Id */
-            prior_record_id?: string | null;
-            /**
-             * Owner
-             * @default analyst
-             */
-            owner: string;
-            /**
-             * Approval Status
-             * @default REVIEW_REQUIRED
-             */
-            approval_status: string;
-            /**
-             * Evidence Label
-             * @default SYNTHETIC
-             */
-            evidence_label: string;
-        };
         /** EventInstanceDTO */
         EventInstanceDTO: {
             /** Event Id */
@@ -11936,41 +11065,6 @@ export interface components {
              * @enum {string}
              */
             source: "historical" | "live" | "fallback";
-        };
-        /** FactorExposureSnapshotDTO */
-        FactorExposureSnapshotDTO: {
-            /** Gross Market Value */
-            gross_market_value: number;
-            /** Net Market Value */
-            net_market_value: number;
-            /** Long Market Value */
-            long_market_value: number;
-            /** Short Market Value */
-            short_market_value: number;
-            /** Long Exposure Pct */
-            long_exposure_pct: number;
-            /** Short Exposure Pct */
-            short_exposure_pct: number;
-            /** Net Exposure Pct */
-            net_exposure_pct: number;
-            /** Eligible Positions Count */
-            eligible_positions_count: number;
-            /** Portfolio Beta */
-            portfolio_beta?: number | null;
-            /** Beta Benchmark */
-            beta_benchmark?: string | null;
-            /** Factor Observations Count */
-            factor_observations_count?: number | null;
-            /**
-             * Status
-             * @default REVIEW_REQUIRED
-             */
-            status: string;
-            /**
-             * Missing Price Symbols
-             * @default []
-             */
-            missing_price_symbols: string[];
         };
         /** FalsifierRuleDTO */
         FalsifierRuleDTO: {
@@ -12353,33 +11447,6 @@ export interface components {
             operating_margin_pct?: number | null;
             /** Net Margin Pct */
             net_margin_pct?: number | null;
-        };
-        /** FinraShortVolumeResponse */
-        FinraShortVolumeResponse: {
-            /** Symbol */
-            symbol: string;
-            /** Report Date */
-            report_date: string;
-            /** Short Volume */
-            short_volume: number;
-            /** Short Exempt Volume */
-            short_exempt_volume: number;
-            /** Finra Reported Total Volume */
-            finra_reported_total_volume: number;
-            /** Short Pct */
-            short_pct: number | null;
-            /** Coverage */
-            coverage: string;
-            /** Unit */
-            unit: string;
-            /** Source */
-            source: string;
-            /** Limitations */
-            limitations: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
         };
         /**
          * FundBenchmarkPointDTO
@@ -14016,35 +13083,6 @@ export interface components {
              */
             normalized_weight: number;
         };
-        /** InsiderTransactionSchema */
-        InsiderTransactionSchema: {
-            /** Transaction Date */
-            transaction_date: string;
-            /** Reporting Owner */
-            reporting_owner: string;
-            /** Officer Title */
-            officer_title?: string | null;
-            /** Is Officer */
-            is_officer: boolean;
-            /** Is Director */
-            is_director: boolean;
-            /** Is Ten Percent Owner */
-            is_ten_percent_owner: boolean;
-            /** Transaction Code */
-            transaction_code: string;
-            /** Shares */
-            shares?: number | null;
-            /** Price Per Share */
-            price_per_share?: number | null;
-            /** Notional Usd */
-            notional_usd?: number | null;
-            /** Direct Or Indirect */
-            direct_or_indirect: string;
-            /** Accession Number */
-            accession_number: string;
-            /** Is Amendment */
-            is_amendment: boolean;
-        };
         /** InterjectRequest */
         InterjectRequest: {
             /**
@@ -14367,43 +13405,6 @@ export interface components {
              */
             is_primary_highlight: boolean;
         };
-        /** LivePerpsQuoteResponse */
-        LivePerpsQuoteResponse: {
-            /** Symbol */
-            symbol: string;
-            /** Mark Price */
-            mark_price: number;
-            /** Dex Namespace */
-            dex_namespace: string;
-            /**
-             * Asset Class
-             * @default synthetic_crypto_perp
-             */
-            asset_class: string;
-            /**
-             * Contract Type
-             * @default perpetual_future
-             */
-            contract_type: string;
-            /**
-             * Source
-             * @default Hyperliquid
-             */
-            source: string;
-            /** Open Interest */
-            open_interest?: number | null;
-            /** Funding Rate */
-            funding_rate?: number | null;
-            /** Day Ntl Vlm */
-            day_ntl_vlm?: number | null;
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
         /** LoginRequest */
         LoginRequest: {
             /** Password */
@@ -14472,39 +13473,6 @@ export interface components {
              * @enum {string}
              */
             native_currency: "THB" | "USD";
-        };
-        /** MacroAsOfRowDTO */
-        MacroAsOfRowDTO: {
-            /** Series Id */
-            series_id: string;
-            /** Observation Date */
-            observation_date: string;
-            /** Cutoff Date */
-            cutoff_date: string;
-            /** Selected Vintage Date */
-            selected_vintage_date?: string | null;
-            /** Asof Value */
-            asof_value?: number | null;
-            /** Latest Vintage Date */
-            latest_vintage_date?: string | null;
-            /** Latest Value */
-            latest_value?: number | null;
-            /** Revision After Cutoff */
-            revision_after_cutoff?: number | null;
-            /** Unit */
-            unit: string;
-            /** Seasonal Adjustment */
-            seasonal_adjustment: string;
-            /**
-             * Status
-             * @default REVIEW_REQUIRED
-             */
-            status: string;
-            /**
-             * Evidence Label
-             * @default SYNTHETIC
-             */
-            evidence_label: string;
         };
         /** MacroDashboardDTO */
         MacroDashboardDTO: {
@@ -14948,52 +13916,6 @@ export interface components {
             observed_at: string;
             /** Value */
             value: number;
-        };
-        /** MacroSeriesPointSchema */
-        MacroSeriesPointSchema: {
-            /** Date */
-            date: string;
-            /** Value */
-            value: number;
-        };
-        /** MacroSeriesResponse */
-        MacroSeriesResponse: {
-            /** Series Id */
-            series_id: string;
-            /** Label */
-            label: string;
-            /**
-             * Source
-             * @default FRED
-             */
-            source: string;
-            /** Frequency */
-            frequency: string;
-            /** Unit */
-            unit: string;
-            /** Points */
-            points: components["schemas"]["MacroSeriesPointSchema"][];
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** MacroVintageWalkResponseDTO */
-        MacroVintageWalkResponseDTO: {
-            /** Cutoff Date */
-            cutoff_date: string;
-            /** Rows */
-            rows: components["schemas"]["MacroAsOfRowDTO"][];
-            /** Total Series Count */
-            total_series_count: number;
-            /**
-             * Status
-             * @default REVIEW_REQUIRED
-             */
-            status: string;
         };
         /** MappingWeightSchema */
         MappingWeightSchema: {
@@ -15865,25 +14787,6 @@ export interface components {
             /** Limitations */
             limitations: string;
         };
-        /** OptionsPutCallRatiosResponse */
-        OptionsPutCallRatiosResponse: {
-            /** Underlying */
-            underlying: string;
-            /** Expiry */
-            expiry: string;
-            /** Put Volume */
-            put_volume: number;
-            /** Call Volume */
-            call_volume: number;
-            /** Volume Ratio */
-            volume_ratio: number | null;
-            /** Put Open Interest */
-            put_open_interest: number;
-            /** Call Open Interest */
-            call_open_interest: number;
-            /** Oi Ratio */
-            oi_ratio: number | null;
-        };
         /** PMSignoffRequestDTO */
         PMSignoffRequestDTO: {
             /**
@@ -16405,51 +15308,6 @@ export interface components {
              */
             tickers_failed: string[];
         };
-        /** PortfolioDTO */
-        PortfolioDTO: {
-            /** Evaluated At */
-            evaluated_at: string;
-            /** Overall Regime */
-            overall_regime: string;
-            /** Time Horizon */
-            time_horizon: string;
-            /** Conviction Level */
-            conviction_level: string;
-            /** Conviction Rationale */
-            conviction_rationale: string;
-            /** Quant Narrative Alignment */
-            quant_narrative_alignment: string;
-            /**
-             * Divergence Note
-             * @default
-             */
-            divergence_note: string;
-            /**
-             * Focus Themes
-             * @default []
-             */
-            focus_themes: string[];
-            /**
-             * Asset Allocation
-             * @default []
-             */
-            asset_allocation: components["schemas"]["AssetAllocationDTO"][];
-            /**
-             * Pair Trades
-             * @default []
-             */
-            pair_trades: components["schemas"]["PairTradeDTO"][];
-            /**
-             * Risk Scenarios
-             * @default []
-             */
-            risk_scenarios: components["schemas"]["RiskScenarioDTO"][];
-            /**
-             * Warnings
-             * @default []
-             */
-            warnings: components["schemas"]["WarningDTO"][];
-        };
         /** PortfolioFitDTO */
         PortfolioFitDTO: {
             /** Portfolio Id */
@@ -16683,40 +15541,6 @@ export interface components {
             triggers?: components["schemas"]["PortfolioAwareTriggerDTO"][];
             /** Honest Gaps */
             honest_gaps?: string[];
-        };
-        /** PredictionMarketResponse */
-        PredictionMarketResponse: {
-            /** Market Id */
-            market_id: string;
-            /** Question */
-            question: string;
-            /** Outcomes */
-            outcomes: components["schemas"]["PredictionOutcomeSchema"][];
-            /** Volume 24H Usd */
-            volume_24h_usd?: number | null;
-            /** End Date */
-            end_date?: string | null;
-            /** Source Url */
-            source_url: string;
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Limitations */
-            limitations: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** PredictionOutcomeSchema */
-        PredictionOutcomeSchema: {
-            /** Label */
-            label: string;
-            /** Price */
-            price: number;
         };
         /** PriceMoveDecompositionDTO */
         PriceMoveDecompositionDTO: {
@@ -18136,46 +16960,6 @@ export interface components {
             /** Expected Revision */
             expected_revision?: number | null;
         };
-        /** ReferenceRatePointSchema */
-        ReferenceRatePointSchema: {
-            /** Code */
-            code: string;
-            /** Label */
-            label: string;
-            /** Effective Date */
-            effective_date: string;
-            /** Rate Percent */
-            rate_percent: number | null;
-            /** Volume In Billions */
-            volume_in_billions?: number | null;
-            /** Target Rate From */
-            target_rate_from?: number | null;
-            /** Target Rate To */
-            target_rate_to?: number | null;
-        };
-        /** ReferenceRatesResponse */
-        ReferenceRatesResponse: {
-            /** As Of */
-            as_of: string;
-            /** Rates */
-            rates: components["schemas"]["ReferenceRatePointSchema"][];
-            /** Spreads Bps */
-            spreads_bps: {
-                [key: string]: number;
-            };
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Limitations */
-            limitations: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
         /** RegimeEvidenceDTO */
         RegimeEvidenceDTO: {
             /** Dimension */
@@ -18726,96 +17510,6 @@ export interface components {
             created_at: number;
         };
         /**
-         * RoutineExecutionRecordDTO
-         * @description Immutable audit record of an executed routine run.
-         */
-        RoutineExecutionRecordDTO: {
-            /** Execution Id */
-            execution_id: string;
-            /** Routine Id */
-            routine_id: string;
-            /** Name */
-            name: string;
-            /** Cadence */
-            cadence: string;
-            /** Scheduled Utc */
-            scheduled_utc: string;
-            /** Actual Start Utc */
-            actual_start_utc: string;
-            /** Completed Utc */
-            completed_utc?: string | null;
-            /** Elapsed Seconds */
-            elapsed_seconds: string;
-            /** Delay Minutes */
-            delay_minutes: string;
-            /** Status */
-            status: string;
-            /**
-             * Target Artifacts
-             * @default []
-             */
-            target_artifacts: string[];
-            /** Error Message */
-            error_message?: string | null;
-            /**
-             * Is Transcript Free
-             * @default true
-             */
-            is_transcript_free: boolean;
-        };
-        /**
-         * RoutineHeartbeatRequestDTO
-         * @description Payload to record an automated background worker heartbeat.
-         */
-        RoutineHeartbeatRequestDTO: {
-            /**
-             * Execution Id
-             * @description Unique run ID, e.g. 'RUN-2026-08-06-01'
-             */
-            execution_id: string;
-            /**
-             * Routine Id
-             * @description Schedule ID, e.g. 'ROUTINE-AM-REVIEW'
-             */
-            routine_id: string;
-            /**
-             * Scheduled Utc
-             * @description Scheduled target time in UTC
-             */
-            scheduled_utc: string;
-            /**
-             * Actual Start Utc
-             * @description Actual execution start time in UTC
-             */
-            actual_start_utc: string;
-            /** Completed Utc */
-            completed_utc?: string | null;
-            /** Error Message */
-            error_message?: string | null;
-        };
-        /**
-         * RoutineStatusReportDTO
-         * @description Freshness status of an institutional routine.
-         */
-        RoutineStatusReportDTO: {
-            /** Routine Id */
-            routine_id: string;
-            /** Scheduled Utc */
-            scheduled_utc: string;
-            /** Status */
-            status: string;
-            /** Is Late Run */
-            is_late_run: boolean;
-            /** Is Missed Run */
-            is_missed_run: boolean;
-            /** Delay Minutes */
-            delay_minutes: number;
-            /** Grace Period Minutes */
-            grace_period_minutes: number;
-            /** Freshness Label */
-            freshness_label: string;
-        };
-        /**
          * RuleReadingDTO
          * @description What one thesis rule is checked against today.
          */
@@ -19214,126 +17908,6 @@ export interface components {
              * @description Store with a watchlist item so later changes can be told apart from today's state
              */
             tracking_ref: string;
-        };
-        /** SecCompanyFactsSnapshotSchema */
-        SecCompanyFactsSnapshotSchema: {
-            /** Symbol */
-            symbol: string;
-            /** Cik */
-            cik: string;
-            /** Entity Name */
-            entity_name: string;
-            /** Facts */
-            facts?: components["schemas"]["SecFactSchema"][];
-            /**
-             * Reporting Currency
-             * @description Currency of every money figure, also of those named _usd
-             * @default USD
-             */
-            reporting_currency: string;
-            /** Revenue Usd */
-            revenue_usd?: number | null;
-            /** Operating Cash Flow Usd */
-            operating_cash_flow_usd?: number | null;
-            /** Capex Usd */
-            capex_usd?: number | null;
-            /** Free Cash Flow Usd */
-            free_cash_flow_usd?: number | null;
-            /** Free Cash Flow Margin */
-            free_cash_flow_margin?: number | null;
-            /** Long Term Debt Usd */
-            long_term_debt_usd?: number | null;
-            /** Debt To Ocf Ratio */
-            debt_to_ocf_ratio?: number | null;
-            /** Shares Outstanding */
-            shares_outstanding?: number | null;
-            /**
-             * Source
-             * @default SEC EDGAR (companyfacts)
-             */
-            source: string;
-            /** As Of Date */
-            as_of_date: string;
-            /** Fetched At */
-            fetched_at: number;
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-            /** Limitations */
-            limitations?: string[];
-        };
-        /** SecFactSchema */
-        SecFactSchema: {
-            /** Concept Tag */
-            concept_tag: string;
-            /** Label */
-            label: string;
-            /** Val */
-            val?: number | null;
-            /** Unit */
-            unit: string;
-            /** Form */
-            form: string;
-            /** Fy */
-            fy?: number | null;
-            /** Fp */
-            fp?: string | null;
-            /** Start */
-            start?: string | null;
-            /** End */
-            end?: string | null;
-            /** Filed */
-            filed?: string | null;
-            /** Accn */
-            accn?: string | null;
-        };
-        /** SecInsiderTradeSnapshotSchema */
-        SecInsiderTradeSnapshotSchema: {
-            /** Symbol */
-            symbol: string;
-            /** Cik */
-            cik: string;
-            /** Transactions */
-            transactions?: components["schemas"]["InsiderTransactionSchema"][];
-            /** Net Buy Ratio 90D */
-            net_buy_ratio_90d?: number | null;
-            /**
-             * P Notional Sum 90D
-             * @default 0
-             */
-            p_notional_sum_90d: number;
-            /**
-             * S Notional Sum 90D
-             * @default 0
-             */
-            s_notional_sum_90d: number;
-            /**
-             * Eligible Transaction Count
-             * @default 0
-             */
-            eligible_transaction_count: number;
-            /**
-             * Source
-             * @default SEC EDGAR (Form 4 XML)
-             */
-            source: string;
-            /** As Of Date */
-            as_of_date: string;
-            /** Fetched At */
-            fetched_at: number;
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-            /** Limitations */
-            limitations?: string[];
         };
         /** SectorBreadthDTO */
         SectorBreadthDTO: {
@@ -19887,48 +18461,6 @@ export interface components {
             /** Created At */
             created_at: number;
         };
-        /** SpotEtfFlowResponse */
-        SpotEtfFlowResponse: {
-            /** Asset */
-            asset: string;
-            /** Report Date */
-            report_date: string;
-            /** Daily Total Usd */
-            daily_total_usd?: number | null;
-            /** Cumulative Total Usd */
-            cumulative_total_usd?: number | null;
-            /** Issuers */
-            issuers: components["schemas"]["SpotEtfIssuerFlowSchema"][];
-            /** Is Partial */
-            is_partial: boolean;
-            /** Completeness Notes */
-            completeness_notes: string;
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Limitations */
-            limitations: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** SpotEtfIssuerFlowSchema */
-        SpotEtfIssuerFlowSchema: {
-            /** Ticker */
-            ticker: string;
-            /** Institute */
-            institute: string;
-            /** Daily Net Inflow Usd */
-            daily_net_inflow_usd?: number | null;
-            /** Cumulative Net Inflow Usd */
-            cumulative_net_inflow_usd?: number | null;
-            /** Total Net Assets Usd */
-            total_net_assets_usd?: number | null;
-        };
         /** StablecoinItemSchema */
         StablecoinItemSchema: {
             /** Symbol */
@@ -19944,62 +18476,6 @@ export interface components {
              * @default 1
              */
             price_usd: number | null;
-        };
-        /** StablecoinSupplyResponse */
-        StablecoinSupplyResponse: {
-            /** Total Circulating Usd */
-            total_circulating_usd?: number | null;
-            /** Change 7D Pct */
-            change_7d_pct?: number | null;
-            /** Change 30D Pct */
-            change_30d_pct?: number | null;
-            /** Top Stablecoins */
-            top_stablecoins?: components["schemas"]["StablecoinItemSchema"][];
-            /**
-             * As Of Date
-             * @default
-             */
-            as_of_date: string;
-            /**
-             * Is Partial
-             * @default false
-             */
-            is_partial: boolean;
-            /**
-             * Completeness Notes
-             * @default
-             */
-            completeness_notes: string;
-            /**
-             * Fetched At
-             * @default 0
-             */
-            fetched_at: number;
-            /**
-             * Source
-             * @default DeFiLlama
-             */
-            source: string;
-            /**
-             * Unit
-             * @default USD
-             */
-            unit: string;
-            /**
-             * Is Stale
-             * @default false
-             */
-            is_stale: boolean;
-            /**
-             * Stale Reason
-             * @default
-             */
-            stale_reason: string;
-            /**
-             * Limitations
-             * @default
-             */
-            limitations: string;
         };
         /** StartSessionRequest */
         StartSessionRequest: {
@@ -20167,25 +18643,6 @@ export interface components {
              */
             portfolio_id: string;
         };
-        /** SynthesizeThesisRequestDTO */
-        SynthesizeThesisRequestDTO: {
-            /**
-             * Dry Run
-             * @default false
-             */
-            dry_run: boolean;
-            /** Custom Stop Loss */
-            custom_stop_loss?: number | null;
-            /** Custom Growth Floor */
-            custom_growth_floor?: number | null;
-            /** Custom Margin Floor */
-            custom_margin_floor?: number | null;
-            /**
-             * Author Role
-             * @default HERMES_ADVISOR
-             */
-            author_role: string;
-        };
         /** TacticalSetup */
         TacticalSetup: {
             /**
@@ -20313,163 +18770,6 @@ export interface components {
              * @description Recipes that have the stock on their list
              */
             on_lists: ("quality" | "value" | "growth" | "dividend")[];
-        };
-        /**
-         * TaskRouteRecordDTO
-         * @description Immutable audit record justifying the selected execution surface.
-         */
-        TaskRouteRecordDTO: {
-            /** Task Id */
-            task_id: string;
-            /** Task Description */
-            task_description: string;
-            /** Work Shape */
-            work_shape: string;
-            /** Selected Surface */
-            selected_surface: string;
-            /** Authoritative System */
-            authoritative_system: string;
-            /** Reconstructable Artifact */
-            reconstructable_artifact: string;
-            /** Rejection Gate */
-            rejection_gate: string;
-            /** Reversal Condition */
-            reversal_condition: string;
-            /** Rationale */
-            rationale: string;
-            /** Status */
-            status: string;
-            /** Evaluated At Utc */
-            evaluated_at_utc: string;
-        };
-        /**
-         * TaskRouteRequestDTO
-         * @description Payload to evaluate pre-flight task execution surface.
-         */
-        TaskRouteRequestDTO: {
-            /**
-             * Task Id
-             * @description Unique task identifier, e.g. 'TASK-101'
-             */
-            task_id: string;
-            /**
-             * Task Description
-             * @description Summary of the proposed task
-             */
-            task_description: string;
-            /**
-             * Work Shape
-             * @description Canonical shape, e.g. 'LIVE_FINANCIAL_CALCULATION', 'PORTFOLIO_EXPOSURE_AND_HEDGING'
-             */
-            work_shape: string;
-            /**
-             * Has Authoritative Calculator
-             * @default false
-             */
-            has_authoritative_calculator: boolean;
-            /**
-             * Requires Reconstructability
-             * @default false
-             */
-            requires_reconstructability: boolean;
-            /**
-             * Has Rejection Test Gate
-             * @default false
-             */
-            has_rejection_test_gate: boolean;
-            /**
-             * Touches Capital Or Policy
-             * @default false
-             */
-            touches_capital_or_policy: boolean;
-            /**
-             * Is Data Approved And Sanitized
-             * @default true
-             */
-            is_data_approved_and_sanitized: boolean;
-            /**
-             * Contains Mnpi Risk
-             * @default false
-             */
-            contains_mnpi_risk: boolean;
-        };
-        /** ThaiBondMarketStatsResponse */
-        ThaiBondMarketStatsResponse: {
-            /** Reporting Period */
-            reporting_period: string;
-            /** Outstanding Thb */
-            outstanding_thb: number;
-            /** Trading Value Thb */
-            trading_value_thb: number;
-            /** Foreign Holding Thb */
-            foreign_holding_thb: number;
-            /** Foreign Holding Pct */
-            foreign_holding_pct: number | null;
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** ThaiCorporateBondIssuanceResponse */
-        ThaiCorporateBondIssuanceResponse: {
-            /** Reporting Period */
-            reporting_period: string;
-            /** Total Offering Thb */
-            total_offering_thb: number;
-            /** Long Term Thb */
-            long_term_thb: number;
-            /** Short Term Thb */
-            short_term_thb: number;
-            /** Top Sectors */
-            top_sectors: unknown[][];
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** ThaiFundAssetAllocationResponse */
-        ThaiFundAssetAllocationResponse: {
-            /** Reporting Period */
-            reporting_period: string;
-            /** Total Nav Thb */
-            total_nav_thb: number | null;
-            /** Allocations */
-            allocations: components["schemas"]["ThaiFundAssetAllocationRowSchema"][];
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Limitations */
-            limitations: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
-        /** ThaiFundAssetAllocationRowSchema */
-        ThaiFundAssetAllocationRowSchema: {
-            /** Asset Class */
-            asset_class: string;
-            /** Domestic Or Foreign */
-            domestic_or_foreign: string;
-            /** Value Thb */
-            value_thb: number;
-            /** Share Of Nav Pct */
-            share_of_nav_pct?: number | null;
         };
         /** ThaiFundFlowResponse */
         ThaiFundFlowResponse: {
@@ -21061,39 +19361,6 @@ export interface components {
              */
             retired: boolean | null;
         };
-        /** TreasuryAuctionResponse */
-        TreasuryAuctionResponse: {
-            /** Auction Date */
-            auction_date: string;
-            /** Issue Date */
-            issue_date: string;
-            /** Security Type */
-            security_type: string;
-            /** Security Term */
-            security_term: string;
-            /** High Yield */
-            high_yield: number | null;
-            /** High Investment Rate */
-            high_investment_rate?: number | null;
-            /** High Discount Rate */
-            high_discount_rate?: number | null;
-            /** Bid To Cover Ratio */
-            bid_to_cover_ratio?: number | null;
-            /** Offering Amount Usd */
-            offering_amount_usd?: number | null;
-            /** Total Accepted Usd */
-            total_accepted_usd?: number | null;
-            /** Fetched At */
-            fetched_at: number;
-            /** Source */
-            source: string;
-            /** Unit */
-            unit: string;
-            /** Is Stale */
-            is_stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
-        };
         /** TreasuryYieldCurveResponse */
         TreasuryYieldCurveResponse: {
             /** Observation Date */
@@ -21672,15 +19939,6 @@ export interface components {
             code?: string | null;
             /** Message */
             message: string;
-        };
-        /** WatchdogScanResponseDTO */
-        WatchdogScanResponseDTO: {
-            /** Exceptions Detected */
-            exceptions_detected: number;
-            /** Exceptions */
-            exceptions: {
-                [key: string]: unknown;
-            }[];
         };
         /** WatchlistChangeDTO */
         WatchlistChangeDTO: {
@@ -24061,71 +22319,6 @@ export interface operations {
             };
         };
     };
-    trigger_performance_snapshot_api_portfolio_actual_performance_snapshot_post: {
-        parameters: {
-            query?: {
-                refresh_prices?: boolean;
-                portfolio_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PerformanceSnapshotDTO"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    trigger_performance_snapshot_all_api_portfolio_actual_performance_snapshot_all_post: {
-        parameters: {
-            query?: {
-                refresh_prices?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_sector_rotation_latest_api_macro_sector_rotation_latest_get: {
         parameters: {
             query?: {
@@ -24257,26 +22450,6 @@ export interface operations {
             };
         };
     };
-    get_latest_portfolio_api_portfolio_latest_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PortfolioDTO"];
-                };
-            };
-        };
-    };
     get_macro_dashboard_api_macro_dashboard_get: {
         parameters: {
             query?: never;
@@ -24293,37 +22466,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MacroDashboardDTO"];
-                };
-            };
-        };
-    };
-    get_macro_report_by_id_api_macro_reports__strategy_report_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                strategy_report_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MacroDashboardDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -24397,39 +22539,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NewsFunnelFilteredItemDTO"][];
-                };
-            };
-        };
-    };
-    delete_news_funnel_pending_api_macro_news_funnel_pending__event_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                event_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -24796,38 +22905,6 @@ export interface operations {
             };
         };
     };
-    get_macro_vintage_walk_endpoint_api_macro_vintage_walk_get: {
-        parameters: {
-            query?: {
-                /** @description Point-in-time cutoff date YYYY-MM-DD */
-                cutoff_date?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MacroVintageWalkResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_thai_hard_data_api_macro_thailand_hard_data_get: {
         parameters: {
             query?: never;
@@ -24971,38 +23048,6 @@ export interface operations {
             };
         };
     };
-    get_factor_exposure_endpoint_api_portfolio_factor_exposure_get: {
-        parameters: {
-            query?: {
-                /** @description Portfolio identifier to evaluate */
-                portfolio_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FactorExposureSnapshotDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     search_funds_endpoint_api_portfolio_funds_search_get: {
         parameters: {
             query?: {
@@ -25124,37 +23169,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FundConstituentsDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_portfolio_look_through_endpoint_api_portfolio__portfolio_id__look_through_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                portfolio_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PortfolioLookThroughReportDTO"];
                 };
             };
             /** @description Validation Error */
@@ -25377,37 +23391,6 @@ export interface operations {
                 "multipart/form-data": components["schemas"]["Body_scan_upload_pdf_endpoint_api_portfolio_dime_scan_upload_post"];
             };
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DimeScanResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_staged_endpoint_api_portfolio_dime_staged__scan_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scan_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -25661,37 +23644,6 @@ export interface operations {
             };
         };
     };
-    get_staged_endpoint_api_portfolio_wealthx_staged__scan_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scan_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WealthXScanResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     commit_staged_endpoint_api_portfolio_wealthx_commit__scan_id__post: {
         parameters: {
             query?: never;
@@ -25891,37 +23843,6 @@ export interface operations {
             };
         };
     };
-    get_staged_endpoint_api_portfolio_scb_staged__scan_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scan_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SCBAMScanResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     commit_staged_endpoint_api_portfolio_scb_commit__scan_id__post: {
         parameters: {
             query?: never;
@@ -26032,37 +23953,6 @@ export interface operations {
                 "application/json": components["schemas"]["ArrGoldScanEmailRequestDTO"];
             };
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArrGoldScanResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_staged_endpoint_api_portfolio_arr_gold_staged__scan_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                scan_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -27327,37 +25217,6 @@ export interface operations {
             };
         };
     };
-    get_estimates_ledger_api_equity__ticker__estimates_ledger_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                ticker: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EstimateRecordDTO"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_equity_detail_api_equity__ticker__get: {
         parameters: {
             query?: never;
@@ -27773,70 +25632,6 @@ export interface operations {
             };
         };
     };
-    get_macro_series_api_v2_market_macro_series__series_id__get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                series_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MacroSeriesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_perps_quote_api_v2_market_perps_quote__symbol__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                symbol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LivePerpsQuoteResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_market_valuation_api_v2_market_thailand_valuation_get: {
         parameters: {
             query?: {
@@ -27888,37 +25683,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketBreadthResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_equity_short_volume_api_v2_market_equity_short_volume__symbol__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                symbol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FinraShortVolumeResponse"];
                 };
             };
             /** @description Validation Error */
@@ -28000,60 +25764,6 @@ export interface operations {
             };
         };
     };
-    get_equity_put_call_ratios_api_v2_market_equity_put_call_ratios__symbol__get: {
-        parameters: {
-            query?: {
-                /** @description Expiry ISO YYYY-MM-DD (defaults to nearest) */
-                expiry?: string | null;
-            };
-            header?: never;
-            path: {
-                symbol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OptionsPutCallRatiosResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_nyfed_reference_rates_api_v2_market_macro_nyfed_rates_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReferenceRatesResponse"];
-                };
-            };
-        };
-    };
     get_treasury_yield_curve_api_v2_market_macro_treasury_yield_curve_get: {
         parameters: {
             query?: {
@@ -28073,37 +25783,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TreasuryYieldCurveResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_treasury_auctions_api_v2_market_macro_treasury_auctions_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TreasuryAuctionResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -28144,66 +25823,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_thai_fund_allocation_api_v2_market_thailand_fund_asset_allocation_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ThaiFundAssetAllocationResponse"];
-                };
-            };
-        };
-    };
-    get_thai_bonds_market_api_v2_market_thailand_bonds_market_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ThaiBondMarketStatsResponse"];
-                };
-            };
-        };
-    };
-    get_thai_bonds_issuance_api_v2_market_thailand_bonds_issuance_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ThaiCorporateBondIssuanceResponse"];
                 };
             };
         };
@@ -28256,108 +25875,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_prediction_markets_api_v2_market_signals_prediction_markets_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PredictionMarketResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_spot_etf_flows_api_v2_market_crypto_etf_flows__asset__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                asset: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SpotEtfFlowResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_stablecoin_supply_api_v2_market_crypto_stablecoins_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StablecoinSupplyResponse"];
-                };
-            };
-        };
-    };
-    get_crypto_benchmark_api_v2_market_crypto_benchmark_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CryptoBenchmarkResponse"];
                 };
             };
         };
@@ -28538,71 +26055,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuctionDemandSnapshotSchema"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_sec_financials_api_v2_market_equity_sec_financials__symbol__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                symbol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecCompanyFactsSnapshotSchema"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_sec_insider_trades_api_v2_market_equity_sec_insider_trades__symbol__get: {
-        parameters: {
-            query?: {
-                /** @description Max transactions to return */
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                symbol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SecInsiderTradeSnapshotSchema"];
                 };
             };
             /** @description Validation Error */
@@ -29913,38 +27365,6 @@ export interface operations {
             };
         };
     };
-    get_signoff_history_api_manager_pm_review_history_get: {
-        parameters: {
-            query?: {
-                portfolio_id?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PMSignoffResponseDTO"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_catalyst_exceptions_api_thesis_catalyst_exceptions_get: {
         parameters: {
             query?: never;
@@ -30066,40 +27486,6 @@ export interface operations {
             };
         };
     };
-    get_thesis_as_of_api_thesis__ticker__as_of_get: {
-        parameters: {
-            query: {
-                /** @description Historical ISO-8601 UTC timestamp */
-                as_of_utc: string;
-            };
-            header?: never;
-            path: {
-                ticker: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ThesisClaimDTO"] | null;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_rule_readings_api_thesis__ticker__readings_get: {
         parameters: {
             query?: never;
@@ -30162,282 +27548,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    evaluate_watchdog_scan_api_thesis_evaluate_post: {
-        parameters: {
-            query?: {
-                ticker?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WatchdogScanResponseDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    synthesize_thesis_for_ticker_api_thesis_synthesize__ticker__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                ticker: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["SynthesizeThesisRequestDTO"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    batch_synthesize_portfolio_theses_api_thesis_batch_synthesize_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["BatchSynthesizeRequestDTO"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    generate_earnings_bridge_api_thesis_earnings_bridge_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EarningsBridgeRequestDTO"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    route_task_api_governance_route_task_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TaskRouteRequestDTO"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskRouteRecordDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_routing_ledger_api_governance_routing_ledger_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TaskRouteRecordDTO"][];
-                };
-            };
-        };
-    };
-    get_routine_status_api_resilience_routine_status_get: {
-        parameters: {
-            query?: {
-                /** @description Date in YYYY-MM-DD format */
-                target_date?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoutineStatusReportDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    record_heartbeat_api_resilience_heartbeat_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoutineHeartbeatRequestDTO"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoutineExecutionRecordDTO"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_routine_history_api_resilience_routine_history_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoutineExecutionRecordDTO"][];
                 };
             };
         };

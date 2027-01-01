@@ -175,24 +175,6 @@ def scan_email_endpoint(
         )
 
 
-@router.get("/staged/{scan_id}", response_model=ArrGoldScanResponseDTO)
-def get_staged_endpoint(
-    scan_id: str,
-    session_id: str = Depends(get_session_id),
-    sync_service: Any = Depends(get_arr_gold_sync_service),
-) -> ArrGoldScanResponseDTO:
-    if not sync_service:
-        raise HTTPException(status_code=503, detail="ARR Gold Sync Service is not available")
-    with _map_arr_gold_exceptions():
-        items = sync_service.get_staged(scan_id=scan_id, session_id=session_id)
-        dto_items = [_item_or_dict_to_dto(it) for it in items]
-        return ArrGoldScanResponseDTO(
-            scan_id=scan_id,
-            item_count=len(dto_items),
-            items=dto_items,
-        )
-
-
 @router.post("/commit/{scan_id}", response_model=ArrGoldCommitResponseDTO)
 def commit_staged_endpoint(
     scan_id: str,

@@ -1,7 +1,6 @@
 """REST Router for Institutional Morning PM Review & Daily Delta Briefings."""
 from __future__ import annotations
 
-from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.auth import require_session
@@ -80,30 +79,3 @@ def sign_off_morning_review(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to record PM review sign-off due to an internal error.",
         )
-
-
-@router.get("/history", response_model=List[PMSignoffResponseDTO])
-def get_signoff_history(
-    portfolio_id: Optional[str] = Query(default=None),
-    limit: int = Query(default=30, ge=1, le=100),
-    service: PMReviewApplicationService = Depends(get_pm_review_service),
-) -> List[PMSignoffResponseDTO]:
-    """Retrieves historical morning review sign-offs."""
-    history = service.list_history(limit=limit, portfolio_id=portfolio_id)
-    return [
-        PMSignoffResponseDTO(
-            signoff_id=h["signoff_id"],
-            portfolio_id=h.get("portfolio_id", "default"),
-            review_date=h["review_date"],
-            status="SIGNED_OFF",
-            signed_off_by=h["signed_off_by"],
-            signed_off_at_utc=h["signed_off_at_utc"],
-            acknowledged_exceptions_count=h["acknowledged_exceptions_count"],
-            notes=h.get("notes"),
-            packet_sha256=h["packet_sha256"],
-            verified_sample_ids=h.get("verified_sample_ids"),
-            acknowledged_exception_ids=h.get("acknowledged_exception_ids"),
-        )
-        for h in history
-    ]
-

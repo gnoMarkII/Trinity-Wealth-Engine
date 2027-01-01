@@ -1,11 +1,11 @@
 """Unit tests for all Terminal V2 FastAPI Endpoints (/api/v2/market/...).
 
 Consolidates all API tests across:
-1. Macro: Yield curve, National Debt, NY Fed rates, BIS policy rates, OFR financial stress, Treasury auction demand
-2. Fixed Income: Thai corporate bond stats & issuance, Thai public debt
-3. Equity: FINRA short volume, Max Pain & Put/Call, earnings consensus & surprise, SEC XBRL financials, SEC Form 4 insider trades, RSS news discovery
+1. Macro: Yield curve, National Debt, BIS policy rates, OFR financial stress, Treasury auction demand
+2. Fixed Income: Thai public debt
+3. Equity: Max Pain, earnings consensus & surprise, SEC XBRL financials, RSS news discovery
 4. Derivatives: options chains, Cboe commodity volatility (GVZ, VXSLV, OVX), Metals COT positioning (CFTC)
-5. Fund Flows: SET/mai 4-investor-type flow, Thai retail gold, Spot ETF flows (BTC/ETH), Polymarket prediction markets, Thai mutual fund asset allocation
+5. Fund Flows: SET/mai 4-investor-type flow, Thai retail gold
 6. Robustness: Upstream timeouts (503 Service Unavailable), Bad requests (400), Invalid tickers
 """
 from pathlib import Path
@@ -23,7 +23,6 @@ from tools.market.terminal_v2.adapters.ofr_adapter import OfrHttpAdapter
 from tools.market.terminal_v2.adapters.rss_news_adapter import RssNewsDiscoveryAdapter
 from tools.market.terminal_v2.adapters.sec_edgar_adapter import SecEdgarAdapter
 from tools.market.terminal_v2.adapters.treasury_adapter import TreasuryAdapter
-from tools.market.terminal_v2.application.terminal_data_service import TerminalDataService
 from tools.market.terminal_v2.bootstrap import (
     create_terminal_data_service,
     get_terminal_data_service,
@@ -33,23 +32,10 @@ from tools.market.terminal_v2.domain.models import (
     AnalystRatingConsensus,
     EarningsSurpriseItem,
     NasdaqEarningsConsensusSnapshot,
-    CryptoBenchmarkSnapshot,
     CryptoMacroLiquiditySnapshot,
-    FinraShortVolumeSnapshot,
     GoldPriceDetail,
     InvestorTypeRow,
-    LivePerpsQuote,
     OptionsMaxPainResult,
-    PredictionMarketItem,
-    PredictionOutcome,
-    ReferenceRatePoint,
-    ReferenceRateSnapshot,
-    SpotEtfFlowSnapshot,
-    SpotEtfIssuerFlow,
-    StablecoinItem,
-    StablecoinSupplySnapshot,
-    ThaiFundAssetAllocationRow,
-    ThaiFundAssetAllocationSnapshot,
     ThaiFundFlowSnapshot,
     ThaiPublicDebtComponent,
     ThaiPublicDebtSnapshot,
@@ -160,54 +146,9 @@ def test_endpoint_thai_gold(client):
         assert data["revision"] == 1
 
 
-def test_endpoint_perps_quote_valid_and_mismatch(client):
-    mock_perp = LivePerpsQuote(
-        symbol="xyz:TSLA",
-        mark_price=255.5,
-        dex_namespace="xyz",
-        asset_class="synthetic_crypto_perp",
-        contract_type="perpetual_future",
-        source="Hyperliquid",
-    )
-    with patch("tools.market.terminal_v2.adapters.hyperliquid_adapter.HyperliquidAdapter.get_perps_quote", return_value=mock_perp):
-        resp = client.get("/api/v2/market/perps/quote/xyz:TSLA")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["symbol"] == "xyz:TSLA"
-        assert data["mark_price"] == 255.5
-        assert data["asset_class"] == "synthetic_crypto_perp"
-
-        resp_bad = client.get("/api/v2/market/perps/quote/TSLA")
-        assert resp_bad.status_code == 400
-        assert "bare ticker" in resp_bad.json()["detail"].lower()
-
-
 # ============================================================================
 # Phase 2 Endpoints (Short Volume, Max Pain, Reference Rates, Treasury, etc.)
 # ============================================================================
-
-def test_endpoint_finra_short_volume(client):
-    mock_snap = FinraShortVolumeSnapshot(
-        symbol="AAPL",
-        report_date="2026-09-25",
-        short_volume=2000000,
-        short_exempt_volume=50000,
-        finra_reported_total_volume=5000000,
-        short_pct=40.0,
-        fetched_at=1758880000.0,
-        coverage="FINRA consolidated TRF/ADF",
-        unit="shares",
-        source="FINRA",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_short_volume", return_value={"AAPL": mock_snap}):
-        resp = client.get("/api/v2/market/equity/short-volume/AAPL")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["symbol"] == "AAPL"
-        assert data["short_volume"] == 2000000
-        assert data["short_pct"] == 40.0
-        assert "NOT short interest" in data["limitations"]
-
 
 def test_endpoint_max_pain(client):
     mock_pain = OptionsMaxPainResult(
@@ -231,38 +172,6 @@ def test_endpoint_max_pain(client):
         assert data["strike"] == 250.0
         assert data["candidate_count"] == 20
         assert "NOT a price prediction" in data["limitations"]
-
-
-def test_endpoint_nyfed_rates(client):
-    mock_rates = ReferenceRateSnapshot(
-        as_of="2026-09-25",
-        rates=(
-            ReferenceRatePoint(
-                code="SOFR",
-                label="Secured Overnight Financing Rate",
-                effective_date="2026-09-24",
-                rate_percent=3.88,
-                volume_in_billions=2990.0,
-            ),
-            ReferenceRatePoint(
-                code="EFFR",
-                label="Effective Federal Funds Rate",
-                effective_date="2026-09-24",
-                rate_percent=3.88,
-                volume_in_billions=105.0,
-            ),
-        ),
-        spreads_bps={"SOFR-EFFR": 0.0},
-        fetched_at=1758880000.0,
-        source="New York Fed",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_reference_rates", return_value=mock_rates):
-        resp = client.get("/api/v2/market/macro/nyfed/rates")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["as_of"] == "2026-09-25"
-        assert len(data["rates"]) == 2
-        assert data["spreads_bps"]["SOFR-EFFR"] == 0.0
 
 
 def test_endpoint_treasury_yield_curve(client):
@@ -304,30 +213,6 @@ def test_endpoint_treasury_debt(client):
         assert len(data) == 1
         assert data[0]["record_date"] == "2026-09-24"
         assert data[0]["total_public_debt_usd"] == 40000000000000.0
-
-
-def test_endpoint_thai_fund_allocation(client):
-    mock_alloc = ThaiFundAssetAllocationSnapshot(
-        reporting_period="2026 Q1",
-        total_nav_thb=5000000000000.0,
-        allocations=(
-            ThaiFundAssetAllocationRow(
-                asset_class="Common stock",
-                domestic_or_foreign="Domestic",
-                value_thb=1500000000000.0,
-                share_of_nav_pct=30.0,
-            ),
-        ),
-        fetched_at=1758880000.0,
-        source="SEC Thailand",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_thai_fund_asset_allocation", return_value=mock_alloc):
-        resp = client.get("/api/v2/market/thailand/fund-asset-allocation")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["reporting_period"] == "2026 Q1"
-        assert len(data["allocations"]) == 1
-        assert data["allocations"][0]["share_of_nav_pct"] == 30.0
 
 
 def test_endpoint_thai_public_debt(client):
@@ -380,100 +265,6 @@ def test_endpoint_thai_yield_curve(client):
         assert data["yields"][0]["yield_percent"] == 1.3877
 
 
-def test_endpoint_polymarket(client):
-    mock_items = (
-        PredictionMarketItem(
-            market_id="12345",
-            question="Will Fed cut rates in November?",
-            outcomes=(
-                PredictionOutcome(label="Yes", price=0.85),
-                PredictionOutcome(label="No", price=0.15),
-            ),
-            volume_24h_usd=500000.0,
-            end_date="2026-11-05",
-            source_url="https://polymarket.com/market/12345",
-            fetched_at=1758880000.0,
-            source="Polymarket",
-        ),
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_prediction_markets", return_value=mock_items):
-        resp = client.get("/api/v2/market/signals/prediction-markets?limit=5")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert len(data) == 1
-        assert data[0]["question"] == "Will Fed cut rates in November?"
-        assert data[0]["outcomes"][0]["price"] == 0.85
-
-
-def test_endpoint_crypto_etf_flows(client):
-    mock_flow = SpotEtfFlowSnapshot(
-        asset="BTC",
-        report_date="2026-09-25",
-        daily_total_usd=120000000.0,
-        cumulative_total_usd=25000000000.0,
-        issuers=(
-            SpotEtfIssuerFlow(
-                ticker="IBIT",
-                institute="BlackRock",
-                daily_net_inflow_usd=90000000.0,
-                cumulative_net_inflow_usd=15000000000.0,
-                total_net_assets_usd=22000000000.0,
-            ),
-        ),
-        fetched_at=1758880000.0,
-        source="SoSoValue",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_spot_etf_flows", return_value=mock_flow):
-        resp = client.get("/api/v2/market/crypto/etf-flows/BTC")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["asset"] == "BTC"
-        assert data["daily_total_usd"] == 120000000.0
-        assert len(data["issuers"]) == 1
-        assert data["issuers"][0]["ticker"] == "IBIT"
-
-
-def test_api_stablecoins(client):
-    mock_stables = StablecoinSupplySnapshot(
-        total_circulating_usd=160000000000.0,
-        change_7d_pct=0.85,
-        change_30d_pct=2.1,
-        top_stablecoins=(
-            StablecoinItem(symbol="USDT", name="Tether", circulating_usd=110000000000.0, market_share_pct=68.75),
-        ),
-        as_of_date="2026-10-04",
-        source="DeFiLlama",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_stablecoin_supply", return_value=mock_stables):
-        resp = client.get("/api/v2/market/crypto/stablecoins")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["total_circulating_usd"] == 160000000000.0
-        assert data["change_7d_pct"] == 0.85
-        assert len(data["top_stablecoins"]) == 1
-        assert data["top_stablecoins"][0]["symbol"] == "USDT"
-
-
-def test_api_crypto_benchmark(client):
-    mock_bench = CryptoBenchmarkSnapshot(
-        symbol="BTC",
-        price_usd=85000.0,
-        change_24h_pct=1.2,
-        change_7d_pct=2.5,
-        gold_price_usd=4000.0,
-        btc_gold_ratio=21.25,
-        as_of_date="2026-10-04",
-        source="Market Benchmark",
-    )
-    with patch("tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_crypto_benchmark", return_value=mock_bench):
-        resp = client.get("/api/v2/market/crypto/benchmark")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["symbol"] == "BTC"
-        assert data["price_usd"] == 85000.0
-        assert data["btc_gold_ratio"] == 21.25
-
-
 def test_api_crypto_macro_liquidity(client):
     mock_liq = CryptoMacroLiquiditySnapshot(
         btc_price_usd=85000.0,
@@ -502,10 +293,10 @@ def test_api_crypto_macro_liquidity(client):
 
 def test_endpoint_upstream_unavailable_returns_503(client):
     with patch(
-        "tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_short_volume",
-        side_effect=DataUnavailableError("Upstream timeout", capability="short-volume", source="FINRA"),
+        "tools.market.terminal_v2.application.terminal_data_service.TerminalDataService.get_options_max_pain",
+        side_effect=DataUnavailableError("Upstream timeout", capability="options", source="Yahoo"),
     ):
-        resp = client.get("/api/v2/market/equity/short-volume/XYZ")
+        resp = client.get("/api/v2/market/equity/max-pain/XYZ")
         assert resp.status_code == 503
         data = resp.json()
         assert "upstream timeout" in data["detail"].lower()
@@ -620,36 +411,17 @@ def test_api_treasury_auction_demand(client):
     assert "tail_spread" not in data
 
 
-def test_api_sec_financials(client):
-    resp = client.get("/api/v2/market/equity/sec/financials/NVDA")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["symbol"] == "NVDA"
-    assert data["cik"] == "0001045810"
-    assert data["entity_name"] == "NVIDIA CORP"
-    assert (data["as_of_date"], data["revenue_usd"]) == ("2026-07-26", 302970000000.0)
-    assert data["operating_cash_flow_usd"] == 134360000000.0
-    assert data["long_term_debt_usd"] == 32366000000.0
-    assert data["debt_to_ocf_ratio"] == 0.2409
-    assert data["capex_usd"] is None and data["free_cash_flow_margin"] is None  # none filed for these quarters in this file
-    assert len(data["facts"]) > 0
-    assert "companyfacts" in data["source"]
-    assert any("un-audited" in lim.lower() for lim in data["limitations"])
-
-
-def test_api_sec_insider_trades(client):
-    resp = client.get("/api/v2/market/equity/sec/insider-trades/NVDA?limit=10")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["symbol"] == "NVDA"
-    assert data["cik"] == "0001045810"
-    assert len(data["transactions"]) > 0
-    tx = data["transactions"][0]
-    assert tx["reporting_owner"] == "Teter Timothy S."
-    assert tx["transaction_code"] == "S"
-    assert tx["shares"] == 12483.0
-    assert tx["price_per_share"] == pytest.approx(222.1932)
-    assert data["source"] == "SEC EDGAR (Form 4 XML)"
+def test_company_reported_facts(mock_service_offline):
+    facts = mock_service_offline.get_sec_financials("nvda")
+    assert (facts.symbol, facts.cik, facts.entity_name) == ("NVDA", "0001045810", "NVIDIA CORP")
+    assert (facts.as_of_date, facts.revenue_usd) == ("2026-07-26", 302970000000.0)
+    assert facts.operating_cash_flow_usd == 134360000000.0
+    assert facts.long_term_debt_usd == 32366000000.0
+    assert facts.debt_to_ocf_ratio == 0.2409
+    assert facts.capex_usd is None and facts.free_cash_flow_margin is None  # none filed for these quarters in this file
+    assert len(facts.facts) > 0
+    assert "companyfacts" in facts.source
+    assert any("un-audited" in lim.lower() for lim in facts.limitations)
 
 
 def test_api_equity_news_discovery(client):

@@ -251,24 +251,6 @@ async def scan_upload_pdf_endpoint(
         )
 
 
-@router.get("/staged/{scan_id}", response_model=DimeScanResponseDTO)
-def get_staged_endpoint(
-    scan_id: str,
-    session_id: str = Depends(get_session_id),
-    sync_service: Any = Depends(get_dime_sync_service),
-) -> DimeScanResponseDTO:
-    if not sync_service:
-        raise HTTPException(status_code=503, detail="Dime Sync Service is not available")
-    with _map_dime_exceptions():
-        items = sync_service.get_staged(scan_id=scan_id, session_id=session_id)
-        dto_items = [_item_to_dto(it) for it in items]
-        return DimeScanResponseDTO(
-            scan_id=scan_id,
-            item_count=len(dto_items),
-            items=dto_items,
-        )
-
-
 @router.post("/commit/{scan_id}", response_model=DimeCommitResponseDTO)
 def commit_staged_endpoint(
     scan_id: str,

@@ -74,14 +74,6 @@ def test_sign_off_morning_review_endpoint(authed_client: TestClient):
     assert after_resp.status_code == 200
     assert after_resp.json()["status"] == "SIGNED_OFF"
 
-    hist_resp = authed_client.get("/api/manager/pm-review/history")
-    assert hist_resp.status_code == 200
-    assert any(
-        row["review_date"] == r_date
-        and row["packet_sha256"] == sha
-        and row["verified_sample_ids"] == sample_ids
-        for row in hist_resp.json()
-    )
 
 
 def test_create_and_get_thesis_api(authed_client: TestClient):
@@ -130,89 +122,6 @@ def test_create_and_get_thesis_api(authed_client: TestClient):
     active = get_resp.json()
     assert active["ticker"] == "NVDA"
     assert active["claim_id"] == data["claim_id"]
-
-    # 3. Time travel query
-    as_of_resp = authed_client.get(f"/api/thesis/{ticker}/as-of?as_of_utc=2026-11-02T00:00:00Z")
-    assert as_of_resp.status_code == 200
-    assert as_of_resp.json()["claim_id"] == data["claim_id"]
-
-    # Past date before record creation
-    past_resp = authed_client.get(f"/api/thesis/{ticker}/as-of?as_of_utc=2026-01-01T00:00:00Z")
-    assert past_resp.status_code == 200
-    assert past_resp.json() is None
-
-
-def test_watchdog_evaluate_endpoint(authed_client: TestClient):
-    resp = authed_client.post("/api/thesis/evaluate")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "exceptions_detected" in data
-    assert isinstance(data["exceptions"], list)
-
-
-def test_synthesize_thesis_endpoint(authed_client: TestClient):
-    resp = authed_client.post(
-        "/api/thesis/synthesize/GOOGL",
-        json={"dry_run": True, "custom_stop_loss": 140.0, "custom_growth_floor": 10.0, "custom_margin_floor": 25.0},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["ticker"] == "GOOGL"
-    assert data["dry_run"] is True
-    assert len(data["falsifiers"]) == 3
-    assert data["stop_loss"] == 140.0
-
-
-def test_batch_synthesize_endpoint(authed_client: TestClient):
-    resp = authed_client.post(
-        "/api/thesis/batch-synthesize",
-        json={"portfolio_id": "default", "dry_run": True},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "portfolio_id" in data
-    assert "prior_coverage_pct" in data
-    assert "newly_synthesized_count" in data
-
-
-def test_earnings_bridge_endpoint(authed_client: TestClient):
-    resp = authed_client.post(
-        "/api/thesis/earnings-bridge",
-        json={
-            "ticker": "GOOGL",
-            "period": "Q3-2026",
-            "as_of_date": "2026-11-04",
-            "revenue_reported": "1050.0",
-            "revenue_consensus": "1000.0",
-            "eps_reported": "2.10",
-            "eps_consensus": "1.95",
-            "revenue_unit": "USD_M",
-            "eps_unit": "USD",
-            "revenue_drivers": [
-                {
-                    "name": "Cloud Volume",
-                    "category": "VOLUME",
-                    "impact_value": "30.0",
-                    "unit": "USD_M",
-                    "narrative": "Organic expansion",
-                },
-                {
-                    "name": "Search Price Mix",
-                    "category": "PRICE_MIX",
-                    "impact_value": "20.0",
-                    "unit": "USD_M",
-                    "narrative": "Higher monetization",
-                },
-            ],
-        },
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["ticker"] == "GOOGL"
-    assert data["is_mathematically_balanced"] is True
-    assert data["sum_drivers"] == "50.0"
-    assert data["revenue_surprise"]["direction"] == "BEAT"
-    assert data["thesis_reconciliation_verdict"] == "THESIS_CONFIRMED"
 
 
 def test_sign_off_missing_checksum_rejected(authed_client):

@@ -9,10 +9,6 @@ class StrategySnapshotPort(Protocol):
     def latest(self) -> Dict[str, Any]:
         ...
 
-    def report_by_id(self, strategy_report_id: str) -> Dict[str, Any]:
-        ...
-
-
 class IndicatorSeriesPort(Protocol):
     def load(self, series_key: str, range_name: str) -> List[Dict[str, Any]]:
         ...
@@ -24,11 +20,6 @@ class NewsFunnelPort(Protocol):
 
     def filtered(self) -> List[Dict[str, Any]]:
         ...
-
-    def reject(self, event_id: str) -> int:
-        """Reject an event and return the remaining pending count."""
-        ...
-
 
 class NewsFunnelCardPort(Protocol):
     """Persistence port for the approval card emitted by the funnel."""

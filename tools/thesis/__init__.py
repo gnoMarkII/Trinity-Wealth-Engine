@@ -10,7 +10,6 @@ from tools.thesis.thesis_sqlite_dao import (
     insert_signoff,
     insert_thesis_claim,
     list_pending_exceptions,
-    list_signoffs,
 )
 
 __all__ = [
@@ -24,6 +23,5 @@ __all__ = [
     "acknowledge_exception",
     "insert_signoff",
     "get_signoff",
-    "list_signoffs",
 ]
 

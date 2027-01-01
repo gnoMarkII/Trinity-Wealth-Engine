@@ -1173,8 +1173,3 @@ class PMReviewApplicationService:
             "verified_sample_ids": res_samples,
             "acknowledged_exception_ids": res_acknowledgements,
         }
-
-    def list_history(self, limit: int = 30, portfolio_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Lists historical review sign-offs."""
-        return self._signoff_repo.list_signoffs(limit=limit, portfolio_id=portfolio_id)
-

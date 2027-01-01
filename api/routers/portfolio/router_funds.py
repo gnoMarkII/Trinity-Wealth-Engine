@@ -34,7 +34,6 @@ from schemas.fund_performance_schemas import (
 )
 from schemas.portfolio_advisory_schemas import (
     FundConstituentsDTO,
-    PortfolioLookThroughReportDTO,
 )
 
 log = logging.getLogger(__name__)
@@ -150,19 +149,3 @@ def get_fund_constituents_endpoint(
                 detail=f"Constituents data not found for fund '{symbol}'",
             )
         return dto
-
-
-@router.get(
-    "/api/portfolio/{portfolio_id}/look-through",
-    response_model=PortfolioLookThroughReportDTO,
-    summary="Get portfolio-wide look-through overlap and true economic exposure",
-    dependencies=[Depends(require_session)],
-)
-def get_portfolio_look_through_endpoint(
-    portfolio_id: str,
-    look_through_service: FundLookThroughService = Depends(get_fund_look_through_service),
-) -> PortfolioLookThroughReportDTO:
-    """Calculates cross-fund equity overlaps, true sector allocations, and hidden concentration caps for a portfolio."""
-    with handle_portfolio_exceptions():
-        return look_through_service.get_portfolio_look_through_dto(portfolio_id=portfolio_id)
-

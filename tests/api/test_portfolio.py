@@ -50,10 +50,10 @@ def _write_sidecar(tmp_path, monkeypatch, payload=_SAMPLE_DIRECTION):
     monkeypatch.setattr(dependencies, "VAULT_PATH", vault_dir)
 
 
-def test_portfolio_latest_maps_dto_fields(authed_client, tmp_path, monkeypatch):
+def test_macro_dashboard_maps_dto_fields(authed_client, tmp_path, monkeypatch):
     _write_sidecar(tmp_path, monkeypatch)
 
-    r = authed_client.get("/api/portfolio/latest")
+    r = authed_client.get("/api/macro/dashboard")
     assert r.status_code == 200
     body = r.json()
     assert body["overall_regime"] == "Recession"
@@ -61,11 +61,11 @@ def test_portfolio_latest_maps_dto_fields(authed_client, tmp_path, monkeypatch):
     assert body["asset_allocation"][0]["allocation_delta"] == "+2% vs benchmark"
 
 
-def test_portfolio_warnings_render_generically_for_unknown_id(authed_client, tmp_path, monkeypatch):
+def test_macro_dashboard_warnings_render_generically_for_unknown_id(authed_client, tmp_path, monkeypatch):
     """Warning ID ที่ registry ยังไม่มี Thai template ต้องยัง fallback แสดงได้ ไม่ crash/หาย (Rev.5 ข้อ 7)"""
     _write_sidecar(tmp_path, monkeypatch)
 
-    r = authed_client.get("/api/portfolio/latest")
+    r = authed_client.get("/api/macro/dashboard")
     body = r.json()
 
     top_level_codes = [w["code"] for w in body["warnings"]]
@@ -152,7 +152,7 @@ def test_macro_indicator_series_uses_registered_latest_indicator(authed_client, 
     assert authed_client.get("/api/macro/indicators/obs_us10y_20260710/series?range=10y").status_code == 422
 
 
-def test_portfolio_latest_404_when_no_report_exists(authed_client, tmp_path, monkeypatch):
+def test_macro_dashboard_404_when_no_report_exists(authed_client, tmp_path, monkeypatch):
     import api.dependencies as dependencies
 
     vault_dir = tmp_path / "empty_vault"
@@ -161,7 +161,7 @@ def test_portfolio_latest_404_when_no_report_exists(authed_client, tmp_path, mon
     monkeypatch.setattr(archivist_core, "VAULT_PATH", vault_dir)
     monkeypatch.setattr(dependencies, "VAULT_PATH", vault_dir)
 
-    r = authed_client.get("/api/portfolio/latest")
+    r = authed_client.get("/api/macro/dashboard")
     assert r.status_code == 404
 
 

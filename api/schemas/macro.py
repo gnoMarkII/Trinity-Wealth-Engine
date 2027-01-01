@@ -169,21 +169,6 @@ class RegimeEvidenceDTO(BaseModel):
     observable_refs: list[str] = []
 
 
-class PortfolioDTO(BaseModel):
-    evaluated_at: str
-    overall_regime: str
-    time_horizon: str
-    conviction_level: str
-    conviction_rationale: str
-    quant_narrative_alignment: str
-    divergence_note: str = ""
-    focus_themes: list[str] = []
-    asset_allocation: list[AssetAllocationDTO] = []
-    pair_trades: list[PairTradeDTO] = []
-    risk_scenarios: list[RiskScenarioDTO] = []
-    warnings: list[WarningDTO] = []
-
-
 class MacroIndicatorDTO(BaseModel):
     indicator_id: str
     series_key: str
@@ -386,29 +371,6 @@ def _macro_reference_dto(item: Any) -> MacroReferenceDTO | None:
     )
 
 
-def portfolio_dto_from_raw(raw: dict) -> PortfolioDTO:
-    """map จาก dict ที่ json.load มาตรงๆ จากไฟล์ sidecar — ไม่ re-instantiate ผ่าน
-    MacroStrategyDirection(**raw) เพราะจะไป trigger guardrail validator ซ้ำโดยไม่จำเป็น
-    (ข้อมูลผ่าน validation ครบแล้วตอนเขียนไฟล์)
-    """
-    verified_spread = resolve_verified_us_th_policy_spread_bps(raw)
-    return PortfolioDTO(
-        evaluated_at=raw.get("evaluated_at", ""),
-        overall_regime=raw.get("overall_regime", ""),
-        time_horizon=raw.get("time_horizon", ""),
-        conviction_level=raw.get("conviction_level", ""),
-        conviction_rationale=raw.get("conviction_rationale", ""),
-        quant_narrative_alignment=raw.get("quant_narrative_alignment", ""),
-        divergence_note=raw.get("divergence_note", ""),
-        focus_themes=raw.get("focus_themes", []),
-        asset_allocation=[_asset_dto(a, verified_spread) for a in raw.get("asset_allocation", [])],
-        pair_trades=[_pair_trade_dto(pt) for pt in raw.get("pair_trades", [])],
-        risk_scenarios=[_risk_scenario_dto(rs) for rs in raw.get("risk_scenarios", [])],
-        warnings=_sanitized_validation_warnings(raw.get("validation_warnings"), raw.get("observable_registry"))
-        + _warnings(raw.get("stale_data_warnings")),
-    )
-
-
 def macro_dashboard_dto_from_raw(raw: dict) -> MacroDashboardDTO:
     report_references = [_macro_reference_dto(item) for item in raw.get("report_references", [])]
     verified_spread = resolve_verified_us_th_policy_spread_bps(raw)
@@ -455,28 +417,6 @@ def macro_dashboard_dto_from_raw(raw: dict) -> MacroDashboardDTO:
     )
 
 
-
-
-class MacroAsOfRowDTO(BaseModel):
-    series_id: str
-    observation_date: str
-    cutoff_date: str
-    selected_vintage_date: Optional[str] = None
-    asof_value: Optional[float] = None
-    latest_vintage_date: Optional[str] = None
-    latest_value: Optional[float] = None
-    revision_after_cutoff: Optional[float] = None
-    unit: str
-    seasonal_adjustment: str
-    status: str = "REVIEW_REQUIRED"
-    evidence_label: str = "SYNTHETIC"
-
-
-class MacroVintageWalkResponseDTO(BaseModel):
-    cutoff_date: str
-    rows: list[MacroAsOfRowDTO]
-    total_series_count: int
-    status: str = "REVIEW_REQUIRED"
 
 
 class ThaiHardDataRecordDTO(BaseModel):

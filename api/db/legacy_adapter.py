@@ -11,9 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Optional
 
-from application.macro.ports import NewsFunnelCardPort, NewsFunnelPromptPort
-from api.db.uow import DbUnitOfWork
-from api.db.repositories import kanban_repository
+from application.macro.ports import NewsFunnelPromptPort
 from api.db.repositories import outbox_repository
 
 
@@ -89,57 +87,6 @@ class LegacyStateStoreAdapter:
 
 
 state_store = LegacyStateStoreAdapter()
-
-
-class LegacyNewsFunnelCardAdapter(NewsFunnelCardPort):
-    """Connection-lifecycle adapter for the legacy Kanban facade."""
-
-    def upsert_open_card(self, card: dict[str, Any]) -> dict[str, Any]:
-        """Persist the open card in one caller-owned UoW transaction."""
-        with DbUnitOfWork() as uow:
-            row = kanban_repository.upsert_open_card(uow.conn, card)
-            return dict(row)
-
-    def find_open_card(self, flow: str) -> Optional[dict[str, Any]]:
-        conn = state_store.get_connection()
-        try:
-            cards = state_store.list_kanban_cards(conn)
-            return next(
-                (dict(card) for card in cards if card["flow"] == flow and card["column_name"] in ("backlog", "approval")),
-                None,
-            )
-        finally:
-            conn.close()
-
-    def create_card(self, card: dict[str, Any]) -> None:
-        conn = state_store.get_connection()
-        try:
-            state_store.create_kanban_card(
-                conn,
-                card_id=card["card_id"],
-                title=card["title"],
-                column_name="backlog",
-                flow=card["flow"],
-                prompt=card["prompt"],
-                scope=card.get("scope", "both"),
-            )
-        finally:
-            conn.close()
-
-    def update_card(self, card_id: str, card: dict[str, Any]) -> None:
-        conn = state_store.get_connection()
-        try:
-            existing = state_store.get_kanban_card(conn, card_id)
-            state_store.update_kanban_card(
-                conn,
-                card_id=card_id,
-                title=card["title"],
-                prompt=card["prompt"],
-                flow=card["flow"],
-                scope=(existing["scope"] if existing else card.get("scope", "both")),
-            )
-        finally:
-            conn.close()
 
 
 class LegacyNotebookLMWorkerStateAdapter:
@@ -233,7 +180,6 @@ class NewsFunnelPromptAdapter(NewsFunnelPromptPort):
 
 __all__ = [
     "LegacyStateStoreAdapter",
-    "LegacyNewsFunnelCardAdapter",
     "LegacyNotebookLMWorkerStateAdapter",
     "LegacyNotebookLMNotificationOutboxAdapter",
     "NewsFunnelPromptAdapter",

@@ -1,11 +1,11 @@
 """REST API router for Two-Sided Estimate Ledger & Variant Perception (Ch. 2 & 5)."""
 from decimal import Decimal
-from typing import List, Optional
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from api.auth import require_session
 from api.dependencies import get_estimate_ledger_service
-from api.schemas.equity import EstimateRecordDTO, VariantPerceptionSnapshotDTO
+from api.schemas.equity import VariantPerceptionSnapshotDTO
 from application.equity.estimate_service import EstimateLedgerApplicationService
 from core.security import AuthenticatedPrincipal
 
@@ -50,14 +50,3 @@ def get_variant_perception(
             detail=str(val_err),
         )
     return VariantPerceptionSnapshotDTO.model_validate(snapshot.to_dict())
-
-
-@router.get("/{ticker}/estimates-ledger", response_model=List[EstimateRecordDTO])
-def get_estimates_ledger(
-    ticker: str,
-    user: AuthenticatedPrincipal = Depends(require_session),
-    service: EstimateLedgerApplicationService = Depends(get_estimate_ledger_service),
-) -> List[EstimateRecordDTO]:
-    """Retrieves immutable chronological revision trail of estimates for a ticker."""
-    records = service.list_estimates_for_ticker(ticker)
-    return [EstimateRecordDTO.model_validate(r.to_dict()) for r in records]

@@ -29,20 +29,8 @@ class MacroApplicationService:
         self._indicators = indicators
         self._news_funnel = news_funnel
 
-    def latest_portfolio(self) -> Dict[str, Any]:
-        return self._strategy.latest()
-
     def dashboard(self) -> Dict[str, Any]:
         return self._strategy.latest()
-
-    def report_by_id(self, strategy_report_id: str) -> Dict[str, Any]:
-        reader = getattr(self._strategy, "report_by_id", None)
-        if not callable(reader):
-            raise LookupError("Archived Macro reports are unavailable")
-        try:
-            return reader(strategy_report_id)
-        except FileNotFoundError as exc:
-            raise LookupError("Macro report not found") from exc
 
     def indicator_series(self, indicator_id: str, range_name: str) -> Dict[str, Any]:
         if range_name not in {"1m", "3m", "1y"}:
@@ -76,10 +64,6 @@ class MacroApplicationService:
 
     def filtered_news(self) -> List[Dict[str, Any]]:
         return self._news_funnel.filtered()
-
-    def reject_news(self, event_id: str) -> Dict[str, Any]:
-        return {"ok": True, "remaining_count": self._news_funnel.reject(event_id)}
-
 
 class PortfolioCalendarApplicationService:
     """Builds a calendar read model from portfolio and market ports."""

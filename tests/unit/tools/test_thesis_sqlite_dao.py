@@ -21,7 +21,6 @@ from tools.thesis.thesis_sqlite_dao import (
     insert_signoff,
     insert_thesis_claim,
     list_pending_exceptions,
-    list_signoffs,
 )
 
 

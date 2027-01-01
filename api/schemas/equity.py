@@ -403,20 +403,3 @@ class VariantPerceptionSnapshotDTO(BaseModel):
     variant_realization_pct: str
     alpha_verdict: str
     unit: str = "USD_M"
-
-
-class EstimateRecordDTO(BaseModel):
-    """Immutable belief or consensus estimate record."""
-    estimate_id: str
-    ticker: str
-    period: str
-    metric_name: str
-    estimate_type: str
-    value: str
-    unit: str = "USD_M"
-    as_of_utc: str = ""
-    reason_code: str = "baseline"
-    prior_record_id: Optional[str] = None
-    owner: str = "analyst"
-    approval_status: str = "REVIEW_REQUIRED"
-    evidence_label: str = "SYNTHETIC"

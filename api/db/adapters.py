@@ -1029,11 +1029,6 @@ class SqlitePMReviewSignoffRepositoryAdapter(_SqliteAdapterBase, PMReviewSignoff
         with self._connection() as conn:
             return thesis_sqlite_dao.get_packet_snapshot(conn, portfolio_id, packet_sha256)
 
-    def list_signoffs(self, limit: int = 30, portfolio_id: Optional[str] = None) -> list[dict[str, Any]]:
-        with self._connection() as conn:
-            return thesis_sqlite_dao.list_signoffs(conn, limit=limit, portfolio_id=portfolio_id)
-
-
 class SqliteThesisExceptionRepositoryAdapter(_SqliteAdapterBase, ThesisExceptionStorePort):
     """Concrete SQLite adapter for ThesisExceptionStorePort."""
 

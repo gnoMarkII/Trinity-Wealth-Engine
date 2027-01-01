@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from api.db.connection import get_connection
-from api.db.legacy_adapter import LegacyNewsFunnelCardAdapter
+from api.db.adapters import SqliteNewsFunnelCardAdapter
 from application.macro.card_service import NewsFunnelCardApplicationService
 
 
@@ -16,7 +16,7 @@ def test_news_funnel_upsert_reuses_one_open_card(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("WEBUI_STATE_DB_PATH", db_path)
 
     service = NewsFunnelCardApplicationService(
-        storage=LegacyNewsFunnelCardAdapter(),
+        storage=SqliteNewsFunnelCardAdapter(),
         prompt=_Prompt(),
     )
     service.upsert("morning", [{"event_id": "one"}])

@@ -915,31 +915,6 @@
         ]
       }
     },
-    "/api/equity/{ticker}/estimates-ledger": {
-      "get": {
-        "operationId": "get_estimates_ledger_api_equity__ticker__estimates_ledger_get",
-        "tags": [
-          "equity"
-        ],
-        "summary": "Get Estimates Ledger",
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Ticker"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/equity/{ticker}/event-study": {
       "post": {
         "operationId": "execute_event_study_api_equity__ticker__event_study_post",
@@ -1360,35 +1335,6 @@
         "responses": [
           "200",
           "422"
-        ]
-      }
-    },
-    "/api/governance/route-task": {
-      "post": {
-        "operationId": "route_task_api_governance_route_task_post",
-        "tags": [
-          "governance-routing"
-        ],
-        "summary": "Route Task",
-        "parameters": [],
-        "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/governance/routing-ledger": {
-      "get": {
-        "operationId": "get_routing_ledger_api_governance_routing_ledger_get",
-        "tags": [
-          "governance-routing"
-        ],
-        "summary": "Get Routing Ledger",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
         ]
       }
     },
@@ -2555,29 +2501,6 @@
         ]
       }
     },
-    "/api/macro/news_funnel/pending/{event_id}": {
-      "delete": {
-        "operationId": "delete_news_funnel_pending_api_macro_news_funnel_pending__event_id__delete",
-        "tags": [],
-        "summary": "Delete News Funnel Pending",
-        "parameters": [
-          {
-            "name": "event_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Event Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/macro/notebooklm/exports": {
       "post": {
         "operationId": "export_macro_to_notebooklm_api_macro_notebooklm_exports_post",
@@ -2645,29 +2568,6 @@
         "has_request_body": false,
         "responses": [
           "202",
-          "422"
-        ]
-      }
-    },
-    "/api/macro/reports/{strategy_report_id}": {
-      "get": {
-        "operationId": "get_macro_report_by_id_api_macro_reports__strategy_report_id__get",
-        "tags": [],
-        "summary": "Get Macro Report By Id",
-        "parameters": [
-          {
-            "name": "strategy_report_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Strategy Report Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
           "422"
         ]
       }
@@ -2877,37 +2777,6 @@
         ]
       }
     },
-    "/api/macro/vintage-walk": {
-      "get": {
-        "operationId": "get_macro_vintage_walk_endpoint_api_macro_vintage_walk_get",
-        "tags": [],
-        "summary": "Point-in-Time Macro Vintage Walk & Subsequent Revision (Chapter 6 & App H)",
-        "parameters": [
-          {
-            "name": "cutoff_date",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Point-in-time cutoff date YYYY-MM-DD",
-              "title": "Cutoff Date"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/manager/hermes/sync": {
       "post": {
         "operationId": "trigger_hermes_sync_api_manager_hermes_sync_post",
@@ -2933,50 +2802,6 @@
         "has_request_body": false,
         "responses": [
           "200"
-        ]
-      }
-    },
-    "/api/manager/pm-review/history": {
-      "get": {
-        "operationId": "get_signoff_history_api_manager_pm_review_history_get",
-        "tags": [
-          "pm-review"
-        ],
-        "summary": "Get Signoff History",
-        "parameters": [
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Portfolio Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "default": 30,
-              "title": "Limit"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
         ]
       }
     },
@@ -4256,64 +4081,6 @@
         ]
       }
     },
-    "/api/portfolio/actual/performance/snapshot": {
-      "post": {
-        "operationId": "trigger_performance_snapshot_api_portfolio_actual_performance_snapshot_post",
-        "tags": [],
-        "summary": "Trigger Performance Snapshot",
-        "parameters": [
-          {
-            "name": "refresh_prices",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Refresh Prices"
-            }
-          },
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "default",
-              "title": "Portfolio Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/portfolio/actual/performance/snapshot-all": {
-      "post": {
-        "operationId": "trigger_performance_snapshot_all_api_portfolio_actual_performance_snapshot_all_post",
-        "tags": [],
-        "summary": "Trigger Performance Snapshot All",
-        "parameters": [
-          {
-            "name": "refresh_prices",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Refresh Prices"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/actual/reset": {
       "post": {
         "operationId": "reset_portfolio_clean_slate_api_portfolio_actual_reset_post",
@@ -4902,31 +4669,6 @@
         ]
       }
     },
-    "/api/portfolio/arr-gold/staged/{scan_id}": {
-      "get": {
-        "operationId": "get_staged_endpoint_api_portfolio_arr_gold_staged__scan_id__get",
-        "tags": [
-          "ARR Gold Sync"
-        ],
-        "summary": "Get Staged Endpoint",
-        "parameters": [
-          {
-            "name": "scan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Scan Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/calendar": {
       "get": {
         "operationId": "get_portfolio_calendar_api_portfolio_calendar_get",
@@ -5100,58 +4842,6 @@
         ]
       }
     },
-    "/api/portfolio/dime/staged/{scan_id}": {
-      "get": {
-        "operationId": "get_staged_endpoint_api_portfolio_dime_staged__scan_id__get",
-        "tags": [
-          "Dime Sync"
-        ],
-        "summary": "Get Staged Endpoint",
-        "parameters": [
-          {
-            "name": "scan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Scan Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/portfolio/factor-exposure": {
-      "get": {
-        "operationId": "get_factor_exposure_endpoint_api_portfolio_factor_exposure_get",
-        "tags": [
-          "Portfolio Advisory"
-        ],
-        "summary": "Get Chapter 8 Factor Exposure & Missing Price Invariant Snapshot",
-        "parameters": [
-          {
-            "name": "portfolio_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "description": "Portfolio identifier to evaluate",
-              "default": "default",
-              "title": "Portfolio Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/funds/compare": {
       "post": {
         "operationId": "compare_funds_endpoint_api_portfolio_funds_compare_post",
@@ -5314,18 +5004,6 @@
         "responses": [
           "200",
           "422"
-        ]
-      }
-    },
-    "/api/portfolio/latest": {
-      "get": {
-        "operationId": "get_latest_portfolio_api_portfolio_latest_get",
-        "tags": [],
-        "summary": "Get Latest Portfolio",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
         ]
       }
     },
@@ -5611,31 +5289,6 @@
         ]
       }
     },
-    "/api/portfolio/scb/staged/{scan_id}": {
-      "get": {
-        "operationId": "get_staged_endpoint_api_portfolio_scb_staged__scan_id__get",
-        "tags": [
-          "SCBAM Sync"
-        ],
-        "summary": "Get Staged Endpoint",
-        "parameters": [
-          {
-            "name": "scan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Scan Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/wealthx/commit/{scan_id}": {
       "post": {
         "operationId": "commit_staged_endpoint_api_portfolio_wealthx_commit__scan_id__post",
@@ -5772,61 +5425,11 @@
         ]
       }
     },
-    "/api/portfolio/wealthx/staged/{scan_id}": {
-      "get": {
-        "operationId": "get_staged_endpoint_api_portfolio_wealthx_staged__scan_id__get",
-        "tags": [
-          "WealthX Sync"
-        ],
-        "summary": "Get Staged Endpoint",
-        "parameters": [
-          {
-            "name": "scan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Scan Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/portfolio/{portfolio_id}": {
       "delete": {
         "operationId": "delete_portfolio_endpoint_api_portfolio__portfolio_id__delete",
         "tags": [],
         "summary": "Delete Portfolio Endpoint",
-        "parameters": [
-          {
-            "name": "portfolio_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Portfolio Id"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/portfolio/{portfolio_id}/look-through": {
-      "get": {
-        "operationId": "get_portfolio_look_through_endpoint_api_portfolio__portfolio_id__look_through_get",
-        "tags": [
-          "Portfolio Funds"
-        ],
-        "summary": "Get portfolio-wide look-through overlap and true economic exposure",
         "parameters": [
           {
             "name": "portfolio_id",
@@ -6060,68 +5663,6 @@
           }
         ],
         "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/resilience/heartbeat": {
-      "post": {
-        "operationId": "record_heartbeat_api_resilience_heartbeat_post",
-        "tags": [
-          "resilience-routines"
-        ],
-        "summary": "Record Heartbeat",
-        "parameters": [],
-        "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/resilience/routine-history": {
-      "get": {
-        "operationId": "get_routine_history_api_resilience_routine_history_get",
-        "tags": [
-          "resilience-routines"
-        ],
-        "summary": "Get Routine History",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
-        ]
-      }
-    },
-    "/api/resilience/routine-status": {
-      "get": {
-        "operationId": "get_routine_status_api_resilience_routine_status_get",
-        "tags": [
-          "resilience-routines"
-        ],
-        "summary": "Get Routine Status",
-        "parameters": [
-          {
-            "name": "target_date",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Date in YYYY-MM-DD format",
-              "title": "Target Date"
-            }
-          }
-        ],
-        "has_request_body": false,
         "responses": [
           "200",
           "422"
@@ -6683,21 +6224,6 @@
         ]
       }
     },
-    "/api/thesis/batch-synthesize": {
-      "post": {
-        "operationId": "batch_synthesize_portfolio_theses_api_thesis_batch_synthesize_post",
-        "tags": [
-          "thesis"
-        ],
-        "summary": "Batch Synthesize Portfolio Theses",
-        "parameters": [],
-        "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/thesis/catalyst-exceptions": {
       "get": {
         "operationId": "get_catalyst_exceptions_api_thesis_catalyst_exceptions_get",
@@ -6727,78 +6253,6 @@
             "schema": {
               "type": "string",
               "title": "Exception Id"
-            }
-          }
-        ],
-        "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/thesis/earnings-bridge": {
-      "post": {
-        "operationId": "generate_earnings_bridge_api_thesis_earnings_bridge_post",
-        "tags": [
-          "thesis"
-        ],
-        "summary": "Generate Earnings Bridge",
-        "parameters": [],
-        "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/thesis/evaluate": {
-      "post": {
-        "operationId": "evaluate_watchdog_scan_api_thesis_evaluate_post",
-        "tags": [
-          "thesis"
-        ],
-        "summary": "Evaluate Watchdog Scan",
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Ticker"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/thesis/synthesize/{ticker}": {
-      "post": {
-        "operationId": "synthesize_thesis_for_ticker_api_thesis_synthesize__ticker__post",
-        "tags": [
-          "thesis"
-        ],
-        "summary": "Synthesize Thesis For Ticker",
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Ticker"
             }
           }
         ],
@@ -6851,41 +6305,6 @@
           }
         ],
         "has_request_body": true,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/thesis/{ticker}/as-of": {
-      "get": {
-        "operationId": "get_thesis_as_of_api_thesis__ticker__as_of_get",
-        "tags": [
-          "thesis"
-        ],
-        "summary": "Get Thesis As Of",
-        "parameters": [
-          {
-            "name": "ticker",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Ticker"
-            }
-          },
-          {
-            "name": "as_of_utc",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "description": "Historical ISO-8601 UTC timestamp",
-              "title": "As Of Utc"
-            }
-          }
-        ],
-        "has_request_body": false,
         "responses": [
           "200",
           "422"
@@ -6999,59 +6418,6 @@
         "responses": [
           "200",
           "422"
-        ]
-      }
-    },
-    "/api/v2/market/crypto/benchmark": {
-      "get": {
-        "operationId": "get_crypto_benchmark_api_v2_market_crypto_benchmark_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch Bitcoin spot price benchmark, returns, and BTC/Gold valuation ratio",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
-        ]
-      }
-    },
-    "/api/v2/market/crypto/etf-flows/{asset}": {
-      "get": {
-        "operationId": "get_spot_etf_flows_api_v2_market_crypto_etf_flows__asset__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch US Spot ETF net flows and issuer breakdown for BTC or ETH",
-        "parameters": [
-          {
-            "name": "asset",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Asset"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/crypto/stablecoins": {
-      "get": {
-        "operationId": "get_stablecoin_supply_api_v2_market_crypto_stablecoins_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch global USD stablecoin circulating supply and 7d/30d growth metrics from DeFiLlama",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
         ]
       }
     },
@@ -7202,136 +6568,6 @@
         ]
       }
     },
-    "/api/v2/market/equity/put-call-ratios/{symbol}": {
-      "get": {
-        "operationId": "get_equity_put_call_ratios_api_v2_market_equity_put_call_ratios__symbol__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Calculate Put/Call volume and OI ratios for a specific or nearest expiry",
-        "parameters": [
-          {
-            "name": "symbol",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Symbol"
-            }
-          },
-          {
-            "name": "expiry",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Expiry ISO YYYY-MM-DD (defaults to nearest)",
-              "title": "Expiry"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/equity/sec/financials/{symbol}": {
-      "get": {
-        "operationId": "get_sec_financials_api_v2_market_equity_sec_financials__symbol__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch SEC company-filed XBRL facts and calculated pure financial ratios",
-        "parameters": [
-          {
-            "name": "symbol",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Symbol"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/equity/sec/insider-trades/{symbol}": {
-      "get": {
-        "operationId": "get_sec_insider_trades_api_v2_market_equity_sec_insider_trades__symbol__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch SEC Form 4 parsed insider transactions and 90-day net buying ratio",
-        "parameters": [
-          {
-            "name": "symbol",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Symbol"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 50,
-              "minimum": 1,
-              "description": "Max transactions to return",
-              "default": 20,
-              "title": "Limit"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/equity/short-volume/{symbol}": {
-      "get": {
-        "operationId": "get_equity_short_volume_api_v2_market_equity_short_volume__symbol__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch FINRA consolidated daily short sale volume",
-        "parameters": [
-          {
-            "name": "symbol",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Symbol"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/v2/market/macro/crypto-liquidity": {
       "get": {
         "operationId": "get_crypto_macro_liquidity_api_v2_market_macro_crypto_liquidity_get",
@@ -7374,57 +6610,6 @@
         ]
       }
     },
-    "/api/v2/market/macro/nyfed/rates": {
-      "get": {
-        "operationId": "get_nyfed_reference_rates_api_v2_market_macro_nyfed_rates_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch NY Fed overnight benchmark reference rates and pair spreads",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
-        ]
-      }
-    },
-    "/api/v2/market/macro/series/{series_id}": {
-      "get": {
-        "operationId": "get_macro_series_api_v2_market_macro_series__series_id__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch macroeconomic time series from keyless FRED mirror",
-        "parameters": [
-          {
-            "name": "series_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Series Id"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 30,
-              "title": "Limit"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
     "/api/v2/market/macro/treasury/auction-demand": {
       "get": {
         "operationId": "get_treasury_auction_demand_api_v2_market_macro_treasury_auction_demand_get",
@@ -7451,34 +6636,6 @@
               "type": "string",
               "description": "Security term (e.g. 10-Year, 13-Week)",
               "title": "Security Term"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/macro/treasury/auctions": {
-      "get": {
-        "operationId": "get_treasury_auctions_api_v2_market_macro_treasury_auctions_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch completed US Treasury auctions from Fiscal Data API",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 50,
-              "minimum": 1,
-              "default": 10,
-              "title": "Limit"
             }
           }
         ],
@@ -7550,87 +6707,6 @@
         ]
       }
     },
-    "/api/v2/market/perps/quote/{symbol}": {
-      "get": {
-        "operationId": "get_perps_quote_api_v2_market_perps_quote__symbol__get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch synthetic perpetuals quote from Hyperliquid L1 clearinghouse",
-        "parameters": [
-          {
-            "name": "symbol",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Symbol"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/signals/prediction-markets": {
-      "get": {
-        "operationId": "get_prediction_markets_api_v2_market_signals_prediction_markets_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch active prediction markets and implied odds from Polymarket",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 50,
-              "minimum": 1,
-              "default": 12,
-              "title": "Limit"
-            }
-          }
-        ],
-        "has_request_body": false,
-        "responses": [
-          "200",
-          "422"
-        ]
-      }
-    },
-    "/api/v2/market/thailand/bonds/issuance": {
-      "get": {
-        "operationId": "get_thai_bonds_issuance_api_v2_market_thailand_bonds_issuance_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch Thai corporate bond offering statistics from SEC Thailand",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
-        ]
-      }
-    },
-    "/api/v2/market/thailand/bonds/market": {
-      "get": {
-        "operationId": "get_thai_bonds_market_api_v2_market_thailand_bonds_market_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch Thai domestic bond market overview statistics from SEC Thailand",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
-        ]
-      }
-    },
     "/api/v2/market/thailand/breadth": {
       "get": {
         "operationId": "get_market_breadth_api_v2_market_thailand_breadth_get",
@@ -7682,20 +6758,6 @@
         "responses": [
           "200",
           "422"
-        ]
-      }
-    },
-    "/api/v2/market/thailand/fund-asset-allocation": {
-      "get": {
-        "operationId": "get_thai_fund_allocation_api_v2_market_thailand_fund_asset_allocation_get",
-        "tags": [
-          "Terminal V2 Market Data"
-        ],
-        "summary": "Fetch Thai mutual fund industry asset class distribution from SEC Thailand",
-        "parameters": [],
-        "has_request_body": false,
-        "responses": [
-          "200"
         ]
       }
     },

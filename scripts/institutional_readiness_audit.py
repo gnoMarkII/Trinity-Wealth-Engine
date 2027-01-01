@@ -141,10 +141,6 @@ class _ReadOnlySignoffRepo:
         finally:
             conn.close()
 
-    def list_signoffs(self, limit: int = 30, portfolio_id: str | None = None):
-        return []
-
-
 def _check_packet_rebuild(db_path: Path | None = None) -> tuple[bool, str]:
     import json
     import sqlite3

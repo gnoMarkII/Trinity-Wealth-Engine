@@ -4,17 +4,13 @@ Strict Rule: Pydantic BaseModels live ONLY here at the API boundary,
 never inside the pure Python domain layer.
 Maps domain dataclasses to JSON responses for FastAPI.
 """
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from tools.market.terminal_v2.domain.models import (
-    CryptoBenchmarkSnapshot,
     CryptoMacroLiquiditySnapshot,
-    LivePerpsQuote,
-    MacroSeries,
     MarketBreadth,
     MarketValuation,
-    StablecoinSupplySnapshot,
     ThaiFundFlowSnapshot,
     ThaiRetailGoldQuote,
 )
@@ -50,36 +46,6 @@ class ThaiRetailGoldResponse(BaseModel):
     ornament: GoldPriceDetailSchema
     announced_at: str
     revision: Optional[int] = None
-    is_stale: bool = False
-    stale_reason: Optional[str] = None
-
-
-class MacroSeriesPointSchema(BaseModel):
-    date: str
-    value: float
-
-
-class MacroSeriesResponse(BaseModel):
-    series_id: str
-    label: str
-    source: str = "FRED"
-    frequency: str
-    unit: str
-    points: List[MacroSeriesPointSchema]
-    is_stale: bool = False
-    stale_reason: Optional[str] = None
-
-
-class LivePerpsQuoteResponse(BaseModel):
-    symbol: str
-    mark_price: float
-    dex_namespace: str
-    asset_class: str = "synthetic_crypto_perp"
-    contract_type: str = "perpetual_future"
-    source: str = "Hyperliquid"
-    open_interest: Optional[float] = None
-    funding_rate: Optional[float] = None
-    day_ntl_vlm: Optional[float] = None
     is_stale: bool = False
     stale_reason: Optional[str] = None
 
@@ -142,38 +108,6 @@ def from_domain_gold(domain: ThaiRetailGoldQuote) -> ThaiRetailGoldResponse:
     )
 
 
-def from_domain_macro(domain: MacroSeries) -> MacroSeriesResponse:
-    return MacroSeriesResponse(
-        series_id=domain.series_id,
-        label=domain.label,
-        source=domain.source,
-        frequency=domain.frequency,
-        unit=domain.unit,
-        points=[
-            MacroSeriesPointSchema(date=p.date, value=p.value)
-            for p in domain.points
-        ],
-        is_stale=domain.is_stale,
-        stale_reason=domain.stale_reason,
-    )
-
-
-def from_domain_perps(domain: LivePerpsQuote) -> LivePerpsQuoteResponse:
-    return LivePerpsQuoteResponse(
-        symbol=domain.symbol,
-        mark_price=domain.mark_price,
-        dex_namespace=domain.dex_namespace,
-        asset_class=domain.asset_class,
-        contract_type=domain.contract_type,
-        source=domain.source,
-        open_interest=domain.open_interest,
-        funding_rate=domain.funding_rate,
-        day_ntl_vlm=domain.day_ntl_vlm,
-        is_stale=domain.is_stale,
-        stale_reason=domain.stale_reason,
-    )
-
-
 def from_domain_valuation(domain: MarketValuation) -> MarketValuationResponse:
     return MarketValuationResponse(
         market=domain.market,
@@ -207,37 +141,13 @@ def from_domain_breadth(domain: MarketBreadth) -> MarketBreadthResponse:
 # ============================================================================
 
 from tools.market.terminal_v2.domain.models import (
-    FinraShortVolumeSnapshot,
     OptionsChainSnapshot,
     OptionsMaxPainResult,
-    OptionsPutCallRatios,
-    PredictionMarketItem,
-    ReferenceRateSnapshot,
-    SpotEtfFlowSnapshot,
-    ThaiBondMarketStats,
-    ThaiCorporateBondIssuance,
-    ThaiFundAssetAllocationSnapshot,
     ThaiPublicDebtSnapshot,
     ThaiYieldCurveSnapshot,
-    TreasuryAuctionResult,
     TreasuryYieldCurveSnapshot,
     UsNationalDebtSnapshot,
 )
-
-
-class FinraShortVolumeResponse(BaseModel):
-    symbol: str
-    report_date: str
-    short_volume: int
-    short_exempt_volume: int
-    finra_reported_total_volume: int
-    short_pct: Optional[float]
-    coverage: str
-    unit: str
-    source: str
-    limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
 
 
 class OptionContractSchema(BaseModel):
@@ -288,39 +198,6 @@ class OptionsMaxPainResponse(BaseModel):
     limitations: str
 
 
-class OptionsPutCallRatiosResponse(BaseModel):
-    underlying: str
-    expiry: str
-    put_volume: int
-    call_volume: int
-    volume_ratio: Optional[float]
-    put_open_interest: int
-    call_open_interest: int
-    oi_ratio: Optional[float]
-
-
-class ReferenceRatePointSchema(BaseModel):
-    code: str
-    label: str
-    effective_date: str
-    rate_percent: Optional[float]
-    volume_in_billions: Optional[float] = None
-    target_rate_from: Optional[float] = None
-    target_rate_to: Optional[float] = None
-
-
-class ReferenceRatesResponse(BaseModel):
-    as_of: str
-    rates: List[ReferenceRatePointSchema]
-    spreads_bps: dict[str, float]
-    fetched_at: float
-    source: str
-    unit: str
-    limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
 class TreasuryYieldPointSchema(BaseModel):
     maturity: str
     yield_percent: Optional[float]
@@ -356,24 +233,6 @@ class ThaiYieldCurveResponse(BaseModel):
     stale_reason: Optional[str] = None
 
 
-class TreasuryAuctionResponse(BaseModel):
-    auction_date: str
-    issue_date: str
-    security_type: str
-    security_term: str
-    high_yield: Optional[float]
-    high_investment_rate: Optional[float] = None
-    high_discount_rate: Optional[float] = None
-    bid_to_cover_ratio: Optional[float] = None
-    offering_amount_usd: Optional[float] = None
-    total_accepted_usd: Optional[float] = None
-    fetched_at: float
-    source: str
-    unit: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
 class UsNationalDebtResponse(BaseModel):
     record_date: str
     total_public_debt_usd: float
@@ -384,51 +243,6 @@ class UsNationalDebtResponse(BaseModel):
     source: str
     unit: str
     limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
-class ThaiFundAssetAllocationRowSchema(BaseModel):
-    asset_class: str
-    domestic_or_foreign: str
-    value_thb: float
-    share_of_nav_pct: Optional[float] = None
-
-
-class ThaiFundAssetAllocationResponse(BaseModel):
-    reporting_period: str
-    total_nav_thb: Optional[float]
-    allocations: List[ThaiFundAssetAllocationRowSchema]
-    fetched_at: float
-    source: str
-    unit: str
-    limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
-class ThaiBondMarketStatsResponse(BaseModel):
-    reporting_period: str
-    outstanding_thb: float
-    trading_value_thb: float
-    foreign_holding_thb: float
-    foreign_holding_pct: Optional[float]
-    fetched_at: float
-    source: str
-    unit: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
-class ThaiCorporateBondIssuanceResponse(BaseModel):
-    reporting_period: str
-    total_offering_thb: float
-    long_term_thb: float
-    short_term_thb: float
-    top_sectors: List[List[Any]]
-    fetched_at: float
-    source: str
-    unit: str
     is_stale: bool
     stale_reason: Optional[str] = None
 
@@ -454,70 +268,9 @@ class ThaiPublicDebtResponse(BaseModel):
     stale_reason: Optional[str] = None
 
 
-class PredictionOutcomeSchema(BaseModel):
-    label: str
-    price: float
-
-
-class PredictionMarketResponse(BaseModel):
-    market_id: str
-    question: str
-    outcomes: List[PredictionOutcomeSchema]
-    volume_24h_usd: Optional[float] = None
-    end_date: Optional[str] = None
-    source_url: str
-    fetched_at: float
-    source: str
-    unit: str
-    limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
-class SpotEtfIssuerFlowSchema(BaseModel):
-    ticker: str
-    institute: str
-    daily_net_inflow_usd: Optional[float] = None
-    cumulative_net_inflow_usd: Optional[float] = None
-    total_net_assets_usd: Optional[float] = None
-
-
-class SpotEtfFlowResponse(BaseModel):
-    asset: str
-    report_date: str
-    daily_total_usd: Optional[float] = None
-    cumulative_total_usd: Optional[float] = None
-    issuers: List[SpotEtfIssuerFlowSchema]
-    is_partial: bool
-    completeness_notes: str
-    fetched_at: float
-    source: str
-    unit: str
-    limitations: str
-    is_stale: bool
-    stale_reason: Optional[str] = None
-
-
 # ============================================================================
 # Phase 2 Mappers
 # ============================================================================
-
-def from_domain_short_volume(d: FinraShortVolumeSnapshot) -> FinraShortVolumeResponse:
-    return FinraShortVolumeResponse(
-        symbol=d.symbol,
-        report_date=d.report_date,
-        short_volume=d.short_volume,
-        short_exempt_volume=d.short_exempt_volume,
-        finra_reported_total_volume=d.finra_reported_total_volume,
-        short_pct=d.short_pct,
-        coverage=d.coverage,
-        unit=d.unit,
-        source=d.source,
-        limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
 
 def from_domain_options_chain(d: OptionsChainSnapshot) -> OptionsChainResponse:
     return OptionsChainResponse(
@@ -572,44 +325,6 @@ def from_domain_max_pain(d: OptionsMaxPainResult) -> OptionsMaxPainResponse:
     )
 
 
-def from_domain_put_call(d: OptionsPutCallRatios) -> OptionsPutCallRatiosResponse:
-    return OptionsPutCallRatiosResponse(
-        underlying=d.underlying,
-        expiry=d.expiry,
-        put_volume=d.put_volume,
-        call_volume=d.call_volume,
-        volume_ratio=d.volume_ratio,
-        put_open_interest=d.put_open_interest,
-        call_open_interest=d.call_open_interest,
-        oi_ratio=d.oi_ratio,
-    )
-
-
-def from_domain_reference_rates(d: ReferenceRateSnapshot) -> ReferenceRatesResponse:
-    return ReferenceRatesResponse(
-        as_of=d.as_of,
-        rates=[
-            ReferenceRatePointSchema(
-                code=p.code,
-                label=p.label,
-                effective_date=p.effective_date,
-                rate_percent=p.rate_percent,
-                volume_in_billions=p.volume_in_billions,
-                target_rate_from=p.target_rate_from,
-                target_rate_to=p.target_rate_to,
-            )
-            for p in d.rates
-        ],
-        spreads_bps=d.spreads_bps,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
 def from_domain_yield_curve(d: TreasuryYieldCurveSnapshot) -> TreasuryYieldCurveResponse:
     return TreasuryYieldCurveResponse(
         observation_date=d.observation_date,
@@ -648,26 +363,6 @@ def from_domain_thai_yield_curve(d: ThaiYieldCurveSnapshot) -> ThaiYieldCurveRes
     )
 
 
-def from_domain_auction(d: TreasuryAuctionResult) -> TreasuryAuctionResponse:
-    return TreasuryAuctionResponse(
-        auction_date=d.auction_date,
-        issue_date=d.issue_date,
-        security_type=d.security_type,
-        security_term=d.security_term,
-        high_yield=d.high_yield,
-        high_investment_rate=d.high_investment_rate,
-        high_discount_rate=d.high_discount_rate,
-        bid_to_cover_ratio=d.bid_to_cover_ratio,
-        offering_amount_usd=d.offering_amount_usd,
-        total_accepted_usd=d.total_accepted_usd,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
 def from_domain_debt(d: UsNationalDebtSnapshot) -> UsNationalDebtResponse:
     return UsNationalDebtResponse(
         record_date=d.record_date,
@@ -679,58 +374,6 @@ def from_domain_debt(d: UsNationalDebtSnapshot) -> UsNationalDebtResponse:
         source=d.source,
         unit=d.unit,
         limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
-def from_domain_fund_allocation(d: ThaiFundAssetAllocationSnapshot) -> ThaiFundAssetAllocationResponse:
-    return ThaiFundAssetAllocationResponse(
-        reporting_period=d.reporting_period,
-        total_nav_thb=d.total_nav_thb,
-        allocations=[
-            ThaiFundAssetAllocationRowSchema(
-                asset_class=a.asset_class,
-                domestic_or_foreign=a.domestic_or_foreign,
-                value_thb=a.value_thb,
-                share_of_nav_pct=a.share_of_nav_pct,
-            )
-            for a in d.allocations
-        ],
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
-def from_domain_bond_stats(d: ThaiBondMarketStats) -> ThaiBondMarketStatsResponse:
-    return ThaiBondMarketStatsResponse(
-        reporting_period=d.reporting_period,
-        outstanding_thb=d.outstanding_thb,
-        trading_value_thb=d.trading_value_thb,
-        foreign_holding_thb=d.foreign_holding_thb,
-        foreign_holding_pct=d.foreign_holding_pct,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
-def from_domain_bond_issuance(d: ThaiCorporateBondIssuance) -> ThaiCorporateBondIssuanceResponse:
-    return ThaiCorporateBondIssuanceResponse(
-        reporting_period=d.reporting_period,
-        total_offering_thb=d.total_offering_thb,
-        long_term_thb=d.long_term_thb,
-        short_term_thb=d.short_term_thb,
-        top_sectors=[list(item) for item in d.top_sectors],
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
         is_stale=d.is_stale,
         stale_reason=d.stale_reason,
     )
@@ -751,50 +394,6 @@ def from_domain_public_debt(d: ThaiPublicDebtSnapshot) -> ThaiPublicDebtResponse
             )
             for c in d.components
         ],
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
-def from_domain_prediction_market(d: PredictionMarketItem) -> PredictionMarketResponse:
-    return PredictionMarketResponse(
-        market_id=d.market_id,
-        question=d.question,
-        outcomes=[PredictionOutcomeSchema(label=o.label, price=o.price) for o in d.outcomes],
-        volume_24h_usd=d.volume_24h_usd,
-        end_date=d.end_date,
-        source_url=d.source_url,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        limitations=d.limitations,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-    )
-
-
-def from_domain_etf_flows(d: SpotEtfFlowSnapshot) -> SpotEtfFlowResponse:
-    return SpotEtfFlowResponse(
-        asset=d.asset,
-        report_date=d.report_date,
-        daily_total_usd=d.daily_total_usd,
-        cumulative_total_usd=d.cumulative_total_usd,
-        issuers=[
-            SpotEtfIssuerFlowSchema(
-                ticker=i.ticker,
-                institute=i.institute,
-                daily_net_inflow_usd=i.daily_net_inflow_usd,
-                cumulative_net_inflow_usd=i.cumulative_net_inflow_usd,
-                total_net_assets_usd=i.total_net_assets_usd,
-            )
-            for i in d.issuers
-        ],
-        is_partial=d.is_partial,
-        completeness_notes=d.completeness_notes,
         fetched_at=d.fetched_at,
         source=d.source,
         unit=d.unit,
@@ -1063,8 +662,6 @@ from tools.market.terminal_v2.domain.models import (
     AuctionDemandSnapshot,
     CommodityVolSnapshot,
     NewsDiscoverySnapshot,
-    SecCompanyFactsSnapshot,
-    SecInsiderTradeSnapshot,
 )
 
 
@@ -1099,74 +696,6 @@ class AuctionDemandSnapshotSchema(BaseModel):
     demand_delta: Optional[float] = Field(None, description="latest_btc - prior_mean")
     sample_count: int = Field(..., description="Sample count of prior completed auctions (min 3)")
     source: str = Field(default="US Treasury Fiscal Data")
-    as_of_date: str
-    fetched_at: float
-    is_stale: bool = False
-    stale_reason: Optional[str] = None
-    limitations: List[str] = Field(default_factory=list)
-
-
-class SecFactSchema(BaseModel):
-    concept_tag: str
-    label: str
-    val: Optional[float] = None
-    unit: str
-    form: str
-    fy: Optional[int] = None
-    fp: Optional[str] = None
-    start: Optional[str] = None
-    end: Optional[str] = None
-    filed: Optional[str] = None
-    accn: Optional[str] = None
-
-
-class SecCompanyFactsSnapshotSchema(BaseModel):
-    symbol: str
-    cik: str
-    entity_name: str
-    facts: List[SecFactSchema] = Field(default_factory=list)
-    reporting_currency: str = Field(default="USD", description="Currency of every money figure, also of those named _usd")
-    revenue_usd: Optional[float] = None
-    operating_cash_flow_usd: Optional[float] = None
-    capex_usd: Optional[float] = None
-    free_cash_flow_usd: Optional[float] = None
-    free_cash_flow_margin: Optional[float] = None
-    long_term_debt_usd: Optional[float] = None
-    debt_to_ocf_ratio: Optional[float] = None
-    shares_outstanding: Optional[float] = None
-    source: str = Field(default="SEC EDGAR (companyfacts)")
-    as_of_date: str
-    fetched_at: float
-    is_stale: bool = False
-    stale_reason: Optional[str] = None
-    limitations: List[str] = Field(default_factory=list)
-
-
-class InsiderTransactionSchema(BaseModel):
-    transaction_date: str
-    reporting_owner: str
-    officer_title: Optional[str] = None
-    is_officer: bool
-    is_director: bool
-    is_ten_percent_owner: bool
-    transaction_code: str
-    shares: Optional[float] = None
-    price_per_share: Optional[float] = None
-    notional_usd: Optional[float] = None
-    direct_or_indirect: str
-    accession_number: str
-    is_amendment: bool
-
-
-class SecInsiderTradeSnapshotSchema(BaseModel):
-    symbol: str
-    cik: str
-    transactions: List[InsiderTransactionSchema] = Field(default_factory=list)
-    net_buy_ratio_90d: Optional[float] = None
-    p_notional_sum_90d: float = 0.0
-    s_notional_sum_90d: float = 0.0
-    eligible_transaction_count: int = 0
-    source: str = Field(default="SEC EDGAR (Form 4 XML)")
     as_of_date: str
     fetched_at: float
     is_stale: bool = False
@@ -1237,80 +766,6 @@ def map_auction_demand_to_schema(snap: AuctionDemandSnapshot) -> AuctionDemandSn
     )
 
 
-def map_sec_financials_to_schema(snap: SecCompanyFactsSnapshot) -> SecCompanyFactsSnapshotSchema:
-    return SecCompanyFactsSnapshotSchema(
-        symbol=snap.symbol,
-        cik=snap.cik,
-        entity_name=snap.entity_name,
-        facts=[
-            SecFactSchema(
-                concept_tag=f.concept_tag,
-                label=f.label,
-                val=f.val,
-                unit=f.unit,
-                form=f.form,
-                fy=f.fy,
-                fp=f.fp,
-                start=f.start,
-                end=f.end,
-                filed=f.filed,
-                accn=f.accn,
-            )
-            for f in snap.facts
-        ],
-        reporting_currency=snap.reporting_currency,
-        revenue_usd=snap.revenue_usd,
-        operating_cash_flow_usd=snap.operating_cash_flow_usd,
-        capex_usd=snap.capex_usd,
-        free_cash_flow_usd=snap.free_cash_flow_usd,
-        free_cash_flow_margin=snap.free_cash_flow_margin,
-        long_term_debt_usd=snap.long_term_debt_usd,
-        debt_to_ocf_ratio=snap.debt_to_ocf_ratio,
-        shares_outstanding=snap.shares_outstanding,
-        source=snap.source,
-        as_of_date=snap.as_of_date,
-        fetched_at=snap.fetched_at,
-        is_stale=snap.is_stale,
-        stale_reason=snap.stale_reason,
-        limitations=list(snap.limitations),
-    )
-
-
-def map_sec_insider_trades_to_schema(snap: SecInsiderTradeSnapshot) -> SecInsiderTradeSnapshotSchema:
-    return SecInsiderTradeSnapshotSchema(
-        symbol=snap.symbol,
-        cik=snap.cik,
-        transactions=[
-            InsiderTransactionSchema(
-                transaction_date=t.transaction_date,
-                reporting_owner=t.reporting_owner,
-                officer_title=t.officer_title,
-                is_officer=t.is_officer,
-                is_director=t.is_director,
-                is_ten_percent_owner=t.is_ten_percent_owner,
-                transaction_code=t.transaction_code,
-                shares=t.shares,
-                price_per_share=t.price_per_share,
-                notional_usd=t.notional_usd,
-                direct_or_indirect=t.direct_or_indirect,
-                accession_number=t.accession_number,
-                is_amendment=t.is_amendment,
-            )
-            for t in snap.transactions
-        ],
-        net_buy_ratio_90d=snap.net_buy_ratio_90d,
-        p_notional_sum_90d=snap.p_notional_sum_90d,
-        s_notional_sum_90d=snap.s_notional_sum_90d,
-        eligible_transaction_count=snap.eligible_transaction_count,
-        source=snap.source,
-        as_of_date=snap.as_of_date,
-        fetched_at=snap.fetched_at,
-        is_stale=snap.is_stale,
-        stale_reason=snap.stale_reason,
-        limitations=list(snap.limitations),
-    )
-
-
 def map_news_discovery_to_schema(snap: NewsDiscoverySnapshot) -> NewsDiscoverySnapshotSchema:
     return NewsDiscoverySnapshotSchema(
         query_symbol=snap.query_symbol,
@@ -1347,37 +802,6 @@ class StablecoinItemSchema(BaseModel):
     price_usd: Optional[float] = 1.0
 
 
-class StablecoinSupplyResponse(BaseModel):
-    total_circulating_usd: Optional[float] = None
-    change_7d_pct: Optional[float] = None
-    change_30d_pct: Optional[float] = None
-    top_stablecoins: List[StablecoinItemSchema] = Field(default_factory=list)
-    as_of_date: str = ""
-    is_partial: bool = False
-    completeness_notes: str = ""
-    fetched_at: float = 0.0
-    source: str = "DeFiLlama"
-    unit: str = "USD"
-    is_stale: bool = False
-    stale_reason: str = ""
-    limitations: str = ""
-
-
-class CryptoBenchmarkResponse(BaseModel):
-    symbol: str = "BTC"
-    price_usd: Optional[float] = None
-    change_24h_pct: Optional[float] = None
-    change_7d_pct: Optional[float] = None
-    gold_price_usd: Optional[float] = None
-    btc_gold_ratio: Optional[float] = None
-    as_of_date: str = ""
-    fetched_at: float = 0.0
-    source: str = "Market Benchmark"
-    is_stale: bool = False
-    stale_reason: str = ""
-    limitations: str = ""
-
-
 class CryptoMacroLiquidityResponse(BaseModel):
     btc_price_usd: Optional[float] = None
     btc_change_24h_pct: Optional[float] = None
@@ -1396,50 +820,6 @@ class CryptoMacroLiquidityResponse(BaseModel):
     is_stale: bool = False
     stale_reason: str = ""
     limitations: str = ""
-
-
-def from_domain_stablecoins(d: StablecoinSupplySnapshot) -> StablecoinSupplyResponse:
-    return StablecoinSupplyResponse(
-        total_circulating_usd=d.total_circulating_usd,
-        change_7d_pct=d.change_7d_pct,
-        change_30d_pct=d.change_30d_pct,
-        top_stablecoins=[
-            StablecoinItemSchema(
-                symbol=item.symbol,
-                name=item.name,
-                circulating_usd=item.circulating_usd,
-                market_share_pct=item.market_share_pct,
-                price_usd=item.price_usd,
-            )
-            for item in d.top_stablecoins
-        ],
-        as_of_date=d.as_of_date,
-        is_partial=d.is_partial,
-        completeness_notes=d.completeness_notes,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        unit=d.unit,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-        limitations=d.limitations,
-    )
-
-
-def from_domain_crypto_benchmark(d: CryptoBenchmarkSnapshot) -> CryptoBenchmarkResponse:
-    return CryptoBenchmarkResponse(
-        symbol=d.symbol,
-        price_usd=d.price_usd,
-        change_24h_pct=d.change_24h_pct,
-        change_7d_pct=d.change_7d_pct,
-        gold_price_usd=d.gold_price_usd,
-        btc_gold_ratio=d.btc_gold_ratio,
-        as_of_date=d.as_of_date,
-        fetched_at=d.fetched_at,
-        source=d.source,
-        is_stale=d.is_stale,
-        stale_reason=d.stale_reason,
-        limitations=d.limitations,
-    )
 
 
 def from_domain_crypto_liquidity(d: CryptoMacroLiquiditySnapshot) -> CryptoMacroLiquidityResponse:
@@ -1471,5 +851,3 @@ def from_domain_crypto_liquidity(d: CryptoMacroLiquiditySnapshot) -> CryptoMacro
         stale_reason=d.stale_reason,
         limitations=d.limitations,
     )
-
-

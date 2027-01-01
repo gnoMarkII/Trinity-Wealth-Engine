@@ -82,12 +82,7 @@ def test_dime_scan_upload_and_commit_flow(auth_client):
         assert data["item_count"] == 1
         assert data["items"][0]["symbol"] == "AAPL"
 
-        # 2. Get staged items
-        res_staged = auth_client.get("/api/portfolio/dime/staged/scan_test_1")
-        assert res_staged.status_code == 200
-        assert res_staged.json()["items"][0]["symbol"] == "AAPL"
-
-        # 3. Commit staged items
+        # 2. Commit staged items
         res_commit = auth_client.post("/api/portfolio/dime/commit/scan_test_1", json={"portfolio_id": "default"})
         assert res_commit.status_code == 200
         assert res_commit.json()["ok"] is True
@@ -106,17 +101,17 @@ def test_dime_sync_error_status_code_mappings(auth_client):
     try:
         # 404 Not Found
         mock_sync.get_staged.side_effect = StagedScanNotFoundError("Not found")
-        res_404 = auth_client.get("/api/portfolio/dime/staged/unknown_scan")
+        res_404 = auth_client.post("/api/portfolio/dime/commit/unknown_scan", json={"portfolio_id": "default"})
         assert res_404.status_code == 404
 
         # 410 Gone (Expired)
         mock_sync.get_staged.side_effect = StagedScanExpiredError("Expired")
-        res_410 = auth_client.get("/api/portfolio/dime/staged/expired_scan")
+        res_410 = auth_client.post("/api/portfolio/dime/commit/expired_scan", json={"portfolio_id": "default"})
         assert res_410.status_code == 410
 
         # 403 Forbidden (Session Mismatch)
         mock_sync.get_staged.side_effect = StagedScanForbiddenError("Session forbidden")
-        res_403 = auth_client.get("/api/portfolio/dime/staged/other_session_scan")
+        res_403 = auth_client.post("/api/portfolio/dime/commit/other_session_scan", json={"portfolio_id": "default"})
         assert res_403.status_code == 403
 
         # 409 Conflict (Duplicate Trade)

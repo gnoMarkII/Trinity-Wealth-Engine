@@ -1,7 +1,7 @@
 """Structured Theses, Falsifiers, Catalyst Exception Queue & Earnings Bridge API Schemas."""
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -96,44 +96,3 @@ class CreateThesisRequestDTO(BaseModel):
     author_role: str = Field(default="HUMAN_PM")
     prior_claim_id: Optional[str] = Field(default=None, description="Set for revisions")
     as_of_utc: Optional[str] = None
-
-
-class WatchdogScanResponseDTO(BaseModel):
-    exceptions_detected: int
-    exceptions: List[Dict[str, Any]]
-
-
-class SynthesizeThesisRequestDTO(BaseModel):
-    dry_run: bool = Field(default=False)
-    custom_stop_loss: Optional[float] = None
-    custom_growth_floor: Optional[float] = None
-    custom_margin_floor: Optional[float] = None
-    author_role: str = Field(default="HERMES_ADVISOR")
-
-
-class BatchSynthesizeRequestDTO(BaseModel):
-    portfolio_id: str = Field(default="default")
-    dry_run: bool = Field(default=False)
-
-
-class EarningsBridgeDriverDTO(BaseModel):
-    name: str
-    category: str
-    impact_value: str
-    unit: str = "USD"
-    narrative: str = ""
-
-
-class EarningsBridgeRequestDTO(BaseModel):
-    ticker: str
-    period: str
-    as_of_date: Optional[str] = None
-    revenue_reported: str
-    revenue_consensus: str
-    eps_reported: str
-    eps_consensus: str
-    revenue_unit: str = "USD_M"
-    eps_unit: str = "USD"
-    ebit_margin_reported: Optional[str] = None
-    ebit_margin_consensus: Optional[str] = None
-    revenue_drivers: Optional[List[EarningsBridgeDriverDTO]] = None
