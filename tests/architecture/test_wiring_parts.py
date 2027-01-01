@@ -111,3 +111,28 @@ def test_the_economy_goes_on_without_the_feeds_that_fail(monkeypatch):
     monkeypatch.setattr(deps, "get_terminal_data_service", _raise)
     monkeypatch.setattr(deps, "get_thai_hard_data_service", _raise)
     assert deps._read_live_macro_observables() is None
+
+
+def test_what_a_part_asks_for_is_at_the_entrance():
+    """A name that is missing there would only show when somebody uses the service."""
+    asked = {
+        (path.name, node.attr)
+        for path in PARTS
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig")))
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call) and ast.unparse(node.value) == "wiring()"
+    }
+    assert len(asked) > 100
+    assert not {(part, name) for part, name in asked if not hasattr(deps, name)}
+
+
+def test_one_copy_per_process_and_the_same_data_folders():
+    screener, yearly = deps.get_equity_screener_service(), deps.get_yearly_report_service()
+    assert deps.get_equity_screener_service() is screener and deps.get_yearly_report_service() is yearly
+    assert deps.get_company_profile_service() is deps.get_company_profile_service()
+    assert deps.get_fund_performance_service() is deps.get_fund_performance_service()
+    assert deps.get_fund_look_through_service() is deps.get_fund_look_through_service()
+    assert deps.get_portfolio_opportunity_service() is deps.get_portfolio_opportunity_service()
+    assert screener._store._latest == ROOT / "data" / "screener" / "latest.json"
+    assert deps.get_company_profile_service()._store._folder.parent == ROOT / "data" / "cache"
+    assert deps.get_second_source_service()._days._path == ROOT / "data" / "second_source.json"
+    assert yearly._store._directory == ROOT / "data" / "portfolio_yearly"
