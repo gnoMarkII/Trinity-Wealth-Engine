@@ -62,6 +62,8 @@ def _snapshot_protected_dirs():
             # ai_usage grows whenever a scheduled program asks an AI; tests write theirs to AI_USAGE_DIR.
             subfolders[:] = [s for s in subfolders if s not in (".obsidian", "cache", "ai_usage")]
             for name in files:
+                if name.endswith(".lock"):  # empty; filelock leaves it behind on Linux, also after only reading
+                    continue
                 path = os.path.join(folder, name)
                 if path in _EXTERNALLY_WRITTEN:
                     continue
