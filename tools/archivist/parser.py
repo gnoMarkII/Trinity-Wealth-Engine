@@ -13,8 +13,6 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 _H2_SECTION_RE = re.compile(r"^##\s+(.*)$", re.MULTILINE)
-_H3_SECTION_RE = re.compile(r"^###\s+(.*)$", re.MULTILINE)
-
 _SOURCE_URL_FRONTMATTER_RE = re.compile(r"^source_url:\s*[\"']?(https?://[^\s\"']+)[\"']?", re.MULTILINE | re.IGNORECASE)
 
 
@@ -70,47 +68,6 @@ def _parse_h2_sections(body: str) -> dict[str, str]:
         start = m.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         result[heading] = body[start:end].strip()
-    return result
-
-
-def _parse_h3_subsections(text: str) -> dict[str, str]:
-    """สกัด ### sub-headers → {heading: content}, fallback 'ทั่วไป' ถ้าไม่มี sub-header"""
-    result: dict[str, str] = {}
-    matches = list(_H3_SECTION_RE.finditer(text))
-    if not matches:
-        stripped = text.strip()
-        return {"ทั่วไป": stripped} if stripped else {}
-    for i, m in enumerate(matches):
-        heading = m.group(1).strip()
-        start = m.end()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        body = text[start:end].strip()
-        if body:
-            result[heading] = body
-    return result
-
-
-def _split_bullets(text: str, max_per_node: int = 3) -> list[str]:
-    """แบ่ง text เป็น chunks ไม่เกิน max_per_node บรรทัดต่อ chunk"""
-    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
-    if not lines:
-        return []
-    return ["\n".join(lines[i:i + max_per_node]) for i in range(0, len(lines), max_per_node)]
-
-
-def _extract_asset_tickers(text: str) -> list[tuple[str, str]]:
-    """สกัด (ticker, description) จากบรรทัดที่มี [[TICKER]] wikilink"""
-    result = []
-    for line in text.splitlines():
-        stripped = line.strip().lstrip("- *")
-        m = re.search(r"\[\[([A-Z][A-Z0-9.\-]{1,9})(?:\|[^\]]+)?\]\]", stripped)
-        if not m:
-            continue
-        ticker = m.group(1)
-        desc = re.sub(r"\*+", "", stripped)
-        desc = re.sub(r"\[\[[^\]]+\]\]", f"#{ticker}", desc)
-        desc = re.sub(r"^[#\s—\-]+", "", desc).strip()
-        result.append((ticker, desc[:120]))
     return result
 
 

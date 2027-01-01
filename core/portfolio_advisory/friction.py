@@ -171,34 +171,3 @@ def estimate_order_friction(
         liquidity_warning=warning,
         market_impact_status=impact_status,
     )
-
-
-def compute_rebalance_turnover_and_cost(
-    current_weights_pct: dict[str, Decimal],
-    target_weights_pct: dict[str, Decimal],
-    one_way_cost_bps: Decimal = Decimal("20.0"),
-) -> tuple[Decimal, Decimal]:
-    """Calculates one-way rebalancing turnover and total friction drag.
-
-    Turnover = 0.5 * sum(|w_target,i - w_current,i|)
-    Rebalance Cost bps = 2 * (Turnover / 100) * one_way_cost_bps
-    """
-    one_way_bps = _coerce_finite_decimal(one_way_cost_bps, "one_way_cost_bps")
-    if one_way_bps < Decimal("0"):
-        raise ValueError("one_way_cost_bps must be non-negative")
-
-    all_keys = set(current_weights_pct.keys()) | set(target_weights_pct.keys())
-    abs_diff_sum = Decimal("0")
-
-    for k in all_keys:
-        w_cur = _coerce_finite_decimal(current_weights_pct.get(k, Decimal("0")), f"current_weights_pct[{k}]")
-        w_tgt = _coerce_finite_decimal(target_weights_pct.get(k, Decimal("0")), f"target_weights_pct[{k}]")
-        abs_diff_sum += abs(w_tgt - w_cur)
-
-    # One-way turnover percentage (e.g. 15.00 for 15% rebalance)
-    one_way_turnover_pct = (abs_diff_sum / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    # Total round-trip cost in bps of portfolio NAV (computed from unrounded turnover)
-    turnover_fraction = (abs_diff_sum / Decimal("2")) / Decimal("100")
-    cost_bps = (turnover_fraction * (one_way_bps * Decimal("2"))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-
-    return one_way_turnover_pct, cost_bps

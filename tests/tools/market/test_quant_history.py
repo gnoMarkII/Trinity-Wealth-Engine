@@ -7,7 +7,6 @@ import pytest
 from schemas.micro_quant_schemas import QuantSignals
 from tools.market.pit_fundamentals_ledger import get_default_pit_dir
 from tools.market.quant_history import (
-    evaluate_signal_factor_efficacy,
     get_equity_score_trend,
     save_equity_quant_snapshot,
 )
@@ -97,7 +96,7 @@ class TestGetEquityScoreTrend:
         trend = get_equity_score_trend("AAPL", days=90, as_of=date(2026, 8, 1))
         assert trend[0]["composite_score"] == 82.5
 
-    def test_save_snapshot_records_pit_entry_and_evaluates_efficacy(self, tmp_vault):
+    def test_save_snapshot_records_pit_entry(self, tmp_vault):
         signals = _make_signals(evaluated_at="2026-07-20T10:00:00+00:00", value_score=80.0)
         signals.raw_analysis_price = 215.5
         save_equity_quant_snapshot(signals)
@@ -105,12 +104,3 @@ class TestGetEquityScoreTrend:
         pit_file = get_default_pit_dir() / "AAPL.json"
         assert pit_file.exists()
         assert "215.5" in pit_file.read_text(encoding="utf-8")
-
-        efficacy = evaluate_signal_factor_efficacy(
-            factor_values=[10.0, 20.0, 30.0, 40.0, 50.0],
-            forward_returns=[0.01, 0.02, 0.03, 0.04, 0.05],
-            ic_series=[0.08, 0.06, 0.07, 0.09, 0.05, 0.07, 0.08],
-        )
-        assert efficacy["rank_ic"] == 1.0
-        assert efficacy["newey_west_tstat"] is not None
-        assert efficacy["newey_west_tstat"] > 2.0

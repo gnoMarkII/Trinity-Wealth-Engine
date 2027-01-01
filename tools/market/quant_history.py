@@ -14,10 +14,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from core.equity_analytics.signal_audit import (
-    compute_newey_west_hac_tstat,
-    compute_rank_ic,
-)
 from core.financial_parsers import extract_json_block
 from core.logger import get_logger
 from schemas.micro_quant_schemas import QuantSignals
@@ -157,19 +153,3 @@ def get_equity_score_trend(
             continue
 
     return results
-
-
-def evaluate_signal_factor_efficacy(
-    factor_values: list[float],
-    forward_returns: list[float],
-    ic_series: Optional[list[float]] = None,
-    max_lags: int = 2,
-) -> dict[str, Optional[float]]:
-    """Evaluates cross-sectional Rank IC and Newey-West HAC t-statistic for quant signals."""
-    rank_ic = compute_rank_ic(factor_values, forward_returns)
-    series = ic_series if ic_series is not None else []
-    hac_tstat = compute_newey_west_hac_tstat(series, max_lags=max_lags) if series else None
-    return {
-        "rank_ic": rank_ic,
-        "newey_west_tstat": hac_tstat,
-    }

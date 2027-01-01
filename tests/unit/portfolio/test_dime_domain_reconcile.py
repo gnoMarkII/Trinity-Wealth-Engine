@@ -3,7 +3,6 @@ import pytest
 
 from tools.portfolio.domain.calculations import (
     validate_reconciliation_invariant,
-    allocate_document_fees_pro_rata,
     _replay_symbol_trades,
 )
 from tools.portfolio.domain.models import TradeFeeBreakdown
@@ -77,36 +76,6 @@ def test_reconciliation_statement_fee_mismatch_fails():
     )
     assert ok is False
     assert "Statement mismatch" in msg
-
-
-def test_pro_rata_fee_allocation_with_tie_breaker_penny():
-    # 3 lines with gross amounts: 100.00, 200.00, 300.00 (Total gross = 600.00)
-    # Total fee to allocate: 1.00
-    # Proportions:
-    # 100/600 * 1.00 = 0.1666... -> 0.17
-    # 200/600 * 1.00 = 0.3333... -> 0.33
-    # 300/600 * 1.00 = 0.5000... -> 0.50
-    # Sum of rounded = 0.17 + 0.33 + 0.50 = 1.00 (exact)
-    grosses = [Decimal("100.00"), Decimal("200.00"), Decimal("300.00")]
-    allocated = allocate_document_fees_pro_rata(grosses, Decimal("1.00"))
-    assert sum(allocated) == Decimal("1.00")
-
-    # Now with a fee that produces a residual: total fee = 10.00, grosses = [100, 100, 100]
-    # 10 / 3 = 3.33 each, sum = 9.99, residual = 0.01
-    # Residual should go to the first line with largest gross (here all equal -> line 0)
-    grosses_equal = [Decimal("100.00"), Decimal("100.00"), Decimal("100.00")]
-    allocated_res = allocate_document_fees_pro_rata(grosses_equal, Decimal("10.00"))
-    assert sum(allocated_res) == Decimal("10.00")
-    assert allocated_res[0] == Decimal("3.34")
-    assert allocated_res[1] == Decimal("3.33")
-    assert allocated_res[2] == Decimal("3.33")
-
-    # If line 2 has the largest gross: [50, 50, 200], total = 300, fee = 1.00
-    # 50/300 * 1 = 0.17, 50/300 * 1 = 0.17, 200/300 * 1 = 0.67 -> sum = 1.01
-    # residual = 1.00 - 1.01 = -0.01 -> line with largest gross gets -0.01 (0.66)
-    grosses_skewed = [Decimal("50.00"), Decimal("50.00"), Decimal("200.00")]
-    allocated_skewed = allocate_document_fees_pro_rata(grosses_skewed, Decimal("1.00"))
-    assert sum(allocated_skewed) == Decimal("1.00")
 
 
 def test_replay_with_net_amount_includes_fees():

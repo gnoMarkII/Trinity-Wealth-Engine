@@ -15,24 +15,6 @@ log = get_logger(__name__)
 # Context-aware numeric parser for macro tables and observables
 _parse_float_from_str = extract_valuation_metric
 
-def _parse_markdown_table_rows(content: str) -> list[dict]:
-    """Legacy parser for flat tables"""
-    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
-    table_lines = []
-    for ln in lines:
-        if ln.startswith("|"):
-            table_lines.append(ln)
-    if len(table_lines) < 3:
-        return []
-    
-    headers = [h.strip() for h in table_lines[0].split("|")[1:-1]]
-    rows = []
-    for ln in table_lines[2:]:
-        cells = [c.strip() for c in ln.split("|")[1:-1]]
-        if len(cells) == len(headers):
-            rows.append(dict(zip(headers, cells)))
-    return rows
-
 def _parse_markdown_with_context(content: str) -> list[dict]:
     """Parse markdown tables and attach the current heading hierarchy to each row."""
     lines = [ln.strip() for ln in content.splitlines() if ln.strip()]

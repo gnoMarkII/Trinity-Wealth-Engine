@@ -1,7 +1,6 @@
 import math
 from functools import partial
 from typing import Any, Callable, Optional
-import re
 from .parsers import _parse_markdown_with_context, _parse_float_from_str
 from tools.macro.regime.pillars import (
     Pillars,
@@ -70,77 +69,6 @@ def _get_global_risk_sentiment(global_md: str = "", observables: list[Any] | Non
     if vix is not None:
         return -1.0 if vix > 20.0 else 1.0
     return 0.0
-
-
-def _find_in_table(data: dict[str, dict], key_fragment: str) -> dict | None:
-    for k, v in data.items():
-        k_lower = k.lower()
-        # Ignore mock or staticproxy metrics
-        if "[mock]" in k_lower or "staticproxy" in k_lower or "[staticproxy]" in k_lower:
-            continue
-        if key_fragment.lower() in k_lower:
-            return v
-    return None
-
-
-def _pillars_from_table(region: str, data: dict[str, dict]) -> Pillars:
-    get_metric = partial(_find_in_table, data)
-    if region == "Thailand":
-        return thailand_pillars(
-            gdp=get_metric("Real GDP") or get_metric("GDP"),
-            mpi=get_metric("Manufacturing Production") or get_metric("Industrial Production") or get_metric("MPI"),
-            cpi=get_metric("CPI"),
-            policy_rate=get_metric("Policy Rate") or get_metric("Repo Rate"),
-        )
-    return general_pillars(
-        region,
-        indpro=get_metric("Industrial Production"),
-        gdp=get_metric("Real GDP"),
-        retail=get_metric("Retail Sales"),
-        unemp=get_metric("Unemployment Rate"),
-        cpi=get_metric("CPI"),
-        pce=get_metric("Core PCE") or get_metric("PCE"),
-        fed=get_metric("Fed Funds Rate") or get_metric("Policy Rate"),
-        spread=get_metric("10Y-2Y") or get_metric("10-Year Minus 2-Year"),
-    )
-
-
-def _calculate_matrix_scores_from_markdown(country_md: str) -> dict:
-    rows = _parse_markdown_with_context(country_md)
-    regions_data = {}
-    for r in rows:
-        # Extract region name by stripping leading flag emoji / non-word chars (e.g. '🇹🇭 Thailand' -> 'Thailand')
-        h1_raw = str(r.get("_H1", "Unknown")).strip()
-        cleaned_h1 = re.sub(r"^[^\w]+", "", h1_raw).strip() or h1_raw
-        region_name = _CANONICAL_REGION_MAPPING.get(cleaned_h1.lower(), cleaned_h1)
-        if region_name not in regions_data:
-            regions_data[region_name] = {}
-
-        idx = r.get("ดัชนี", "").replace("**", "").strip()
-        val = _parse_float_from_str(r.get("ค่าล่าสุด", ""))
-        prev = _parse_float_from_str(r.get("ก่อนหน้า", ""))
-        ma = _parse_float_from_str(r.get("MA ย้อนหลัง", ""))
-        if val is not None:
-            regions_data[region_name][idx] = {
-                "val": val,
-                "prev": prev,
-                "ma": ma,
-            }
-
-    results = {}
-    for region, data in regions_data.items():
-        pillars = _pillars_from_table(region, data)
-        state, coverage, confidence = coverage_and_confidence(pillars)
-        results[region] = {
-            "growth": pillars.growth,
-            "inflation": pillars.inflation,
-            "monetary": pillars.monetary,
-            "state": state,
-            "confidence": confidence,
-            "coverage": coverage,
-            "data_gaps": pillars.data_gaps,
-        }
-    return results
 
 
 def _is_eligible_observable(o: Any) -> bool:
@@ -305,11 +233,3 @@ def _calculate_us_recession_risk(
         return None
     raw = (-us_growth * 0.5) + (-us_monetary * 0.3) + (-risk_sentiment * 0.2)
     return max(0.0, min(1.0, (raw + 1.0) / 2.0))
-
-
-def _calculate_recession_probability(matrices: dict, geo_score: float) -> Optional[float]:
-    """Legacy wrapper: US recession risk, or None when US data is missing (fail closed)."""
-    us = matrices.get("United States")
-    if us and us.get("growth") is not None and us.get("monetary") is not None:
-        return _calculate_us_recession_risk(us["growth"], us["monetary"], geo_score)
-    return None

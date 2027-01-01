@@ -8,7 +8,6 @@ import pytest
 
 from core.portfolio_advisory.state_integrity import (
     compute_bytes_sha256,
-    create_state_manifest_from_bytes,
     verify_state_integrity_from_hashes,
     StateManifest,
 )

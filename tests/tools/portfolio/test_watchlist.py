@@ -120,21 +120,6 @@ class TestReadWatchlistExceptions:
         assert "error" in data
         assert "watchlist lock" in data["error"]
 
-class TestLoadOrInitWatchlist:
-    def test_load_no_metadata(self, isolated_portfolio):
-        pt = isolated_portfolio
-        # Use the patched path from the loaded module
-        import tools.portfolio.watchlist as wl
-        # Create a blank markdown file
-        watchlist_path = wl._get_watchlist_filepath("default")
-        watchlist_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(watchlist_path, "w", encoding="utf-8") as f:
-            f.write("Hello World")
-        
-        # It should log warning and init new state
-        post, state = wl._load_or_init_watchlist()
-        assert len(state.items) == 0
-
 class TestAtomicWriteException:
     def test_atomic_write_exception(self, isolated_portfolio, monkeypatch):
         pt = isolated_portfolio

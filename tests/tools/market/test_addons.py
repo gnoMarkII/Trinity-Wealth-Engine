@@ -2,14 +2,9 @@ import pytest
 from unittest.mock import patch, MagicMock, PropertyMock
 from tools.market.consensus import ingest_stock_consensus
 from tools.market.news import ingest_stock_news, save_company_news_to_vault
-from tools.market.core import _normalize_yf_ticker, _currency_for, _yf_news, _fmt_number, _fmt_large, _fmt_fin
+from tools.market.core import _currency_for, _yf_news, _fmt_number, _fmt_large
 
 class TestMarketCoreAddons:
-    def test_normalize_yf_ticker(self):
-        assert _normalize_yf_ticker("AAPL", "US") == "AAPL"
-        assert _normalize_yf_ticker("PTT", "TH") == "PTT.BK"
-        assert _normalize_yf_ticker("PTT.BK", "TH") == "PTT.BK"
-
     def test_currency_for(self):
         assert _currency_for("TH") == "THB"
         assert _currency_for("US") == "USD"
@@ -28,12 +23,6 @@ class TestMarketCoreAddons:
         about, other = {"title": "a", "relatedTickers": ["GL"]}, {"title": "b", "relatedTickers": ["XYZ"]}
         mock_yf.Search.return_value.news = [about, other, {"title": "c"}]
         assert _yf_news("GL") == [about]
-
-    def test_fmt_fin(self):
-        assert _fmt_fin(1_500_000_000, "USD") == "1.50B USD"
-        assert _fmt_fin(1_500_000, "USD") == "1.50M USD"
-        assert _fmt_fin(1_500, "USD") == "1500 USD"
-        assert _fmt_fin(None, "USD") == "N/A"
 
 class TestConsensusAddons:
     @patch("tools.market.company_data.yahoo_source.read_info")

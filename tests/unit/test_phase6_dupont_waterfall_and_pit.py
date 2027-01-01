@@ -10,7 +10,6 @@ from core.equity_analytics.dupont_accrual import (
 from core.equity_analytics.signal_audit import (
     audit_signal_maturity,
     compute_rank_ic,
-    compute_newey_west_hac_tstat,
 )
 from tools.market.quant_scoring import compute_composite_score_waterfall
 
@@ -106,7 +105,7 @@ def test_audit_signal_maturity():
     assert audit_signal_maturity(as_of_date="2026-03-10", filing_date=filing, embargo_days=2) is True
 
 
-def test_rank_ic_and_newey_west():
+def test_rank_ic():
     # Perfect monotonic alignment -> IC = 1.0
     factors = [10.0, 20.0, 30.0, 40.0, 50.0]
     returns = [0.01, 0.02, 0.03, 0.04, 0.05]
@@ -116,12 +115,6 @@ def test_rank_ic_and_newey_west():
     # Perfect inverse monotonic alignment -> IC = -1.0
     ic_inv = compute_rank_ic(factors, list(reversed(returns)))
     assert ic_inv == -1.0
-
-    # Newey-West t-statistic on consistent positive IC series
-    ic_history = [0.08, 0.06, 0.07, 0.09, 0.05, 0.07, 0.08, 0.06]
-    t_stat = compute_newey_west_hac_tstat(ic_history)
-    assert t_stat is not None
-    assert t_stat > 2.0  # Statistically significant positive factor alpha
 
 
 def test_r18_dupont_published_reconstruction_and_invalid_inputs():
@@ -221,8 +214,3 @@ def test_w03_signal_audit_negative_delay_alignment_and_zero_variance():
 
     # Constant factor returns None (undefined) rather than 0.0
     assert compute_rank_ic([5.0, 5.0, 5.0, 5.0], [0.01, 0.02, 0.03, 0.04]) is None
-
-    # Negative max_lags rejected; constant IC series returns None rather than 0.0
-    with pytest.raises(ValueError, match="max_lags"):
-        compute_newey_west_hac_tstat([0.05] * 6, max_lags=-1)
-    assert compute_newey_west_hac_tstat([0.05] * 6) is None

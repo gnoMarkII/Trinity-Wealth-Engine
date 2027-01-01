@@ -708,11 +708,3 @@ def compute_amihud_illiquidity_20d_with_metadata(
         "status": status,
         "currency": resolved_currency,
     }
-
-
-def compute_amihud_illiquidity_20d(df: Optional[pd.DataFrame]) -> Optional[float]:
-    """คำนวณ Amihud Illiquidity Ratio จาก 20 วันทำการล่าสุด:
-    (1/N) * sum(|R_t| / (Close_t * Volume_t)) * 1e6
-    คืนค่า None หากข้อมูลไม่พอ, volume เป็น 0 ทั้งหมด หรือไม่มีคอลัมน์ที่จำเป็น"""
-    return compute_amihud_illiquidity_20d_with_metadata(df)["value"]
-

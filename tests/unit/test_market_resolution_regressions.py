@@ -10,7 +10,6 @@ from core.portfolio_advisory.guardrails import (
     verify_ticker_market_identity,
 )
 from core.roundtable.settlement import default_benchmark_for_ticker
-from tools.market.portfolio_action_engine import _norm_ticker_key
 
 
 def test_settlement_benchmark_uses_market_not_suffix():
@@ -32,8 +31,3 @@ def test_identity_match_ignores_suffix_only():
     assert verify_ticker_market_identity("PTT", "TH", "PTT.BK", "TH")
     assert not verify_ticker_market_identity("PTT", "TH", "PTTEP.BK", "TH")
     assert not verify_ticker_market_identity("PTT", "TH", "PTT.BK", "US")
-
-
-def test_norm_ticker_key_strips_only_trailing_suffix():
-    assert _norm_ticker_key(" ptt.bk ") == "PTT"
-    assert _norm_ticker_key("AAPL") == "AAPL"

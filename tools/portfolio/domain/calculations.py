@@ -100,48 +100,6 @@ def validate_reconciliation_invariant(
         return False, f"Reconciliation calculation error: {e}"
 
 
-def allocate_document_fees_pro_rata(
-    line_gross_amounts: List[Union[Decimal, float, str]],
-    total_fee: Union[Decimal, float, str],
-) -> List[Decimal]:
-    """Allocate lump-sum document fee proportionally across lines by gross amount.
-
-    Tie-breaker: Residual pennies are allocated to the line with the largest gross amount.
-    """
-    fee = quantize_decimal(total_fee, MONEY_QUANTUM)
-    grosses = [quantize_decimal(g, MONEY_QUANTUM) for g in line_gross_amounts]
-    total_gross = sum(grosses)
-
-    if not grosses:
-        return []
-    if total_gross <= Decimal("0.00") or fee == Decimal("0.00"):
-        n = Decimal(len(grosses))
-        base = quantize_decimal(fee / n, MONEY_QUANTUM)
-        allocated = [base for _ in grosses]
-        residual = fee - sum(allocated)
-        # Spread the signed residual one quantum at a time so the lines always
-        # sum to the fee exactly and no single line is pushed below zero.
-        step = MONEY_QUANTUM if residual > 0 else -MONEY_QUANTUM
-        idx = 0
-        while residual != Decimal("0.00"):
-            allocated[idx % len(allocated)] += step
-            residual -= step
-            idx += 1
-        return allocated
-
-    allocated = []
-    for g in grosses:
-        line_fee = quantize_decimal((g / total_gross) * fee, MONEY_QUANTUM)
-        allocated.append(line_fee)
-
-    residual = fee - sum(allocated)
-    if residual != Decimal("0.00"):
-        max_idx = max(range(len(grosses)), key=lambda i: grosses[i])
-        allocated[max_idx] += residual
-
-    return allocated
-
-
 def calc_weighted_avg_cost(
     prev_units: Union[Decimal, float],
     prev_cost: Union[Decimal, float],

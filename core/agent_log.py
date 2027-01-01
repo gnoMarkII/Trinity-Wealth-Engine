@@ -168,15 +168,3 @@ def log_system_action(turn_id: str | None, action: str, details: str, status: Li
     body = _prefix_multiline(formatted_details)
     
     _write_entry(f"{header}\n{body}")
-
-
-def log_routing(source: str, target: str, reason: str | None = None, content: str | None = None, turn_id: str | None = None) -> None:
-    """Legacy wrapper เพื่อไม่ให้โค้ดเก่าพัง"""
-    t_id = turn_id or "legacy"
-    details = f"Source: {source}\nTarget: {target}"
-    if reason:
-        details += f"\nReason: {reason}"
-    if content:
-        details += f"\nContent: {content}"
-        
-    log_system_action(t_id, "Legacy routing", details, status="info")

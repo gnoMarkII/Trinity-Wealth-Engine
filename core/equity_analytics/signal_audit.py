@@ -1,4 +1,4 @@
-"""Point-in-Time Maturity Guard, Rank IC & Newey-West HAC t-Statistic.
+"""Point-in-Time Maturity Guard & Rank IC.
 
 Architecture Layer: core/equity_analytics/ (Pure Domain)
 Strict Pure Python — no numpy, pandas, pydantic, sqlite3, or API imports.
@@ -6,7 +6,6 @@ Enforces:
 - Purged Maturity Guard: filing_date + embargo_days <= as_of_date (calendar-day delay buffer;
   strictly eliminates lookahead bias when historical filing dates are tracked)
 - Cross-sectional Rank IC (Spearman Rank Correlation) using pure Decimal arithmetic
-- Newey-West HAC (Heteroskedasticity and Autocorrelation Consistent) t-statistic for factor significance
 """
 from __future__ import annotations
 
@@ -160,60 +159,3 @@ def compute_rank_ic(
             ic = Decimal("-1")
 
         return float(ic.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
-
-
-def compute_newey_west_hac_tstat(
-    ic_series: List[NumberLike],
-    max_lags: int = 2,
-) -> Optional[float]:
-    """Computes Newey-West HAC t-statistic for a time-series of factor IC values using Decimal.
-
-    Accounts for autocorrelation and heteroskedasticity over sequential evaluation periods.
-
-    Args:
-        ic_series: Historical series of Information Coefficients.
-        max_lags: Non-negative maximum autocorrelation lag truncation (default 2).
-
-    Returns:
-        Newey-West t-statistic, or None if insufficient observations (< 5) or zero/non-positive HAC variance.
-    """
-    if isinstance(max_lags, bool) or not isinstance(max_lags, int) or max_lags < 0:
-        raise ValueError(f"max_lags must be a non-negative integer, got {max_lags!r}")
-
-    valid_ics: List[Decimal] = []
-    for raw in ic_series:
-        dec = _to_finite_decimal_or_none(raw)
-        if dec is not None:
-            valid_ics.append(dec)
-
-    t = len(valid_ics)
-    if t < 5:
-        return None
-
-    with localcontext() as ctx:
-        ctx.prec = 34
-        t_dec = Decimal(t)
-        mean_ic = sum(valid_ics, Decimal("0")) / t_dec
-        devs = [x - mean_ic for x in valid_ics]
-
-        gamma_0 = sum((d ** 2 for d in devs), Decimal("0")) / t_dec
-        if gamma_0 <= Decimal("1e-12"):
-            return None
-
-        nw_var = gamma_0
-        lags = min(max_lags, t - 2)
-
-        for j in range(1, lags + 1):
-            weight = Decimal("1") - (Decimal(j) / Decimal(lags + 1))  # Bartlett kernel
-            cov_j = sum((devs[k] * devs[k - j] for k in range(j, t)), Decimal("0")) / t_dec
-            nw_var += Decimal("2") * weight * cov_j
-
-        if nw_var <= Decimal("1e-12"):
-            return None
-
-        se = (nw_var / t_dec).sqrt()
-        if se <= Decimal("1e-12"):
-            return None
-
-        t_stat = mean_ic / se
-        return float(t_stat.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))

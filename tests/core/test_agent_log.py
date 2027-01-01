@@ -38,15 +38,6 @@ class TestPrefixMultiline:
         assert result == "> line1\n> line2\n> \n> line3"
 
 class TestLogRouting:
-    def test_legacy_log_routing_no_turn_id(self, tmp_path, monkeypatch):
-        log_dir = tmp_path / "agent_logs"
-        monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))
-        agent_log.log_routing("manager", "archivist")
-        content = list(log_dir.glob("Agent_Log_*.md"))[0].read_text(encoding="utf-8")
-        assert "Legacy routing" in content
-        assert "Turn: `legacy`" in content
-        assert "Source: manager" in content
-
     def test_elapsed_sec_none(self, tmp_path, monkeypatch):
         log_dir = tmp_path / "agent_logs"
         monkeypatch.setenv("AGENT_LOG_DIR", str(log_dir))

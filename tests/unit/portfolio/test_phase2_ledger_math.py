@@ -9,7 +9,6 @@ import pytest
 from tools.portfolio.adapters.markdown.repository_adapter import MarkdownVaultRepositoryAdapter
 from tools.portfolio.domain.calculations import (
     active_trade_rows,
-    allocate_document_fees_pro_rata,
     apply_cash_delta,
     compute_realized_pnl_ytd,
 )
@@ -21,24 +20,6 @@ from tools.portfolio.services.trading_service import PortfolioTradingService
 
 
 # ---------------------------------------------------------------- A7 fee rounding
-
-
-@pytest.mark.parametrize(
-    "grosses, fee",
-    [
-        ([0, 0, 0], "0.02"),
-        ([0] * 6, "0.05"),
-        ([0] * 100, "0.60"),
-        ([0, 0], "0.01"),
-        ([0, 0, 0], "10.00"),
-        ([100, 200, 300], "0.02"),
-        ([1, 1, 1], "1.00"),
-    ],
-)
-def test_fee_allocation_always_sums_to_fee_and_never_negative(grosses, fee):
-    allocated = allocate_document_fees_pro_rata(grosses, fee)
-    assert sum(allocated) == Decimal(fee)
-    assert all(a >= Decimal("0.00") for a in allocated)
 
 
 # ---------------------------------------------------------------- A2 realized YTD

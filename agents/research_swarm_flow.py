@@ -70,10 +70,6 @@ from agents.pipelines.equity_helpers import (
 log = get_logger(__name__)
 
 
-def _msg_role(m) -> str:
-    return "human" if isinstance(m, HumanMessage) else "assistant"
-
-
 # Single-tier config: ทุก agent อ่านรุ่นโมเดลแบบ dynamic จาก core.model_registry
 # Fallback chain (core/llm_factory.FALLBACK_MODEL) = openai/gpt-oss-120b:free (OpenRouter)
 _SUMMARY_SOURCE_CHAR_LIMIT = 24000

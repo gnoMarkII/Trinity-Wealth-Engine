@@ -102,19 +102,6 @@ def create_state_manifest_from_hashes(
     )
 
 
-def create_state_manifest_from_bytes(
-    state_id: str,
-    file_contents: Mapping[str, bytes],
-    cutoff_utc: str,
-) -> StateManifest:
-    """Constructs a StateManifest from in-memory file byte payloads."""
-    return create_state_manifest_from_hashes(
-        state_id=state_id,
-        file_hashes={rel: compute_bytes_sha256(raw) for rel, raw in file_contents.items()},
-        cutoff_utc=cutoff_utc,
-    )
-
-
 def verify_state_integrity_from_hashes(
     manifest: StateManifest,
     observed_hashes: Mapping[str, Optional[str]],

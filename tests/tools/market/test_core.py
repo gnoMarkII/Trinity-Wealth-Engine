@@ -11,21 +11,6 @@ import tools.market.core as core
 
 
 
-class TestNormalizeYfTicker:
-    def test_us_unchanged(self):
-        assert core._normalize_yf_ticker("AAPL", "US") == "AAPL"
-
-    def test_th_adds_bk_suffix(self):
-        assert core._normalize_yf_ticker("PTT", "TH") == "PTT.BK"
-
-    def test_th_no_double_suffix(self):
-        assert core._normalize_yf_ticker("PTT.BK", "TH") == "PTT.BK"
-
-    def test_strip_and_upper(self):
-        assert core._normalize_yf_ticker(" ptt ", "TH") == "PTT.BK"
-        assert core._normalize_yf_ticker(" aapl ", "US") == "AAPL"
-
-
 class TestCurrencyFor:
     def test_th_returns_thb(self):
         assert core._currency_for("TH") == "THB"
@@ -49,15 +34,3 @@ class TestFmtLargeWithCurrency:
 
     def test_none_returns_na(self):
         assert core._fmt_large(None, "THB") == "N/A"
-
-
-class TestFmtFinWithCurrency:
-    def test_positive_billions_thb(self):
-        assert core._fmt_fin(2_500_000_000, "THB") == "2.50B THB"
-
-    def test_negative_billions_usd(self):
-        assert core._fmt_fin(-3_000_000_000, "USD") == "-3.00B USD"
-
-    def test_default_back_compat(self):
-        assert "USD" in core._fmt_fin(1_000_000_000)
-

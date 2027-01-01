@@ -10,14 +10,13 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Optional
 
 from application.portfolio.advisory_ports import (
     AdvisorySynthesizerPort,
     AdvisoryVaultPort,
     EquitySidecarReaderPort,
     MacroContextReaderPort,
-    PortfolioActionEnginePort,
     PortfolioStateReaderPort,
 )
 from application.portfolio.opportunity_ports import ConfirmedPolicyReaderPort, read_stock_cap
@@ -26,8 +25,6 @@ from core.portfolio.security_identity import classify_asset_type
 from core.portfolio_advisory.engine import evaluate_portfolio_advisory
 from core.portfolio_advisory.llm_payload_builder import build_advisory_llm_payload
 from core.portfolio_advisory.models import PortfolioAdvisoryQuantReport
-from schemas.micro_quant_schemas import DeterministicScorecard, QuantSignals
-from schemas.portfolio_policy_schemas import PortfolioPolicy
 from schemas.portfolio_advisory_schemas import (
     AdvisorySidecarRecord,
     DataAnomalyWarningDTO,
@@ -40,7 +37,6 @@ from schemas.portfolio_advisory_schemas import (
     PortfolioRiskRadarDTO,
     QuarantinedHoldingDTO,
 )
-from core.portfolio.security_identity import market_currency, resolve_market, same_security
 
 log = logging.getLogger(__name__)
 
@@ -237,7 +233,6 @@ class PortfolioAdvisoryService:
         vault_port: AdvisoryVaultPort,
         synthesizer_port: AdvisorySynthesizerPort,
         look_through_service: Optional[Any] = None,
-        action_engine: Optional[PortfolioActionEnginePort] = None,
         fund_performance_service: Optional[Any] = None,
         policy_reader: Optional[ConfirmedPolicyReaderPort] = None,
     ) -> None:
@@ -247,7 +242,6 @@ class PortfolioAdvisoryService:
         self._vault_port = vault_port
         self._synthesizer_port = synthesizer_port
         self._look_through_service = look_through_service
-        self._action_engine = action_engine
         self._fund_performance_service = fund_performance_service
         self._policy_reader = policy_reader
         self._synth_locks_guard = threading.Lock()
@@ -443,84 +437,3 @@ class PortfolioAdvisoryService:
             log.warning("Failed to save advisory sidecar: %s", e)
 
         return narrative
-
-    def evaluate_holding_action_policy(
-        self,
-        ticker: str,
-        scorecard: DeterministicScorecard,
-        quant_signals: QuantSignals,
-        policy: Optional[PortfolioPolicy] = None,
-        market: Optional[Literal["TH", "US"]] = None,
-        current_price: Optional[float] = None,
-        portfolio_id: str = "default",
-        refresh_prices: bool = False,
-    ) -> Any:
-        """Evaluates multi-constraint single-holding sizing policy against live portfolio state."""
-        if self._action_engine is None:
-            raise RuntimeError("PortfolioActionEnginePort is not configured on PortfolioAdvisoryService")
-        san_ticker = ticker.strip().upper()
-        resolved_market: Literal["TH", "US"] = market or (
-            "TH" if resolve_market(san_ticker, quant_signals.market) == "TH" else "US"
-        )
-        local_currency = market_currency(resolved_market)
-        if policy is None:
-            return self._action_engine.compute_portfolio_action(
-                ticker=san_ticker,
-                market=resolved_market,
-                scorecard=scorecard,
-                quant_signals=quant_signals,
-                policy=None,
-                portfolio_state=None,
-                current_price=current_price,
-            )
-
-        portfolio_state = self._portfolio_reader.get_current_portfolio_state(
-            refresh_prices=refresh_prices,
-            portfolio_id=portfolio_id,
-        )
-        sidecars = self._sidecar_reader.get_all_equity_sidecars() or {}
-        sector_map = {str(symbol).strip().upper(): view.sector for symbol, view in sidecars.items() if view.sector}
-
-        effective_price = current_price
-        if effective_price is None and portfolio_state is not None and not isinstance(portfolio_state, dict):
-            for h in getattr(portfolio_state, "holdings", None) or []:
-                h_sym = str(getattr(h, "symbol", "") or "").strip().upper()
-                if same_security(h_sym, san_ticker):
-                    effective_price = (
-                        getattr(h, "current_price_thb", None)
-                        if resolved_market == "TH"
-                        else getattr(h, "current_price_usd", None)
-                    )
-                    if effective_price and effective_price > 0:
-                        break
-                    effective_price = None
-        if effective_price is None and quant_signals.raw_analysis_price and quant_signals.raw_analysis_price > 0:
-            effective_price = float(quant_signals.raw_analysis_price)
-
-        action_state, missing_fx_reason = self._action_engine.build_action_portfolio_state(
-            portfolio_state,
-            market=resolved_market,
-            target_ticker=san_ticker,
-            target_sector=quant_signals.peer_sector,
-            sector_map=sector_map,
-        )
-        if missing_fx_reason is not None or action_state is None:
-            return self._action_engine.make_unavailable_verdict(
-                ticker=san_ticker,
-                portfolio_id=policy.portfolio_id,
-                action="RESTRICTED_MISSING_FX",
-                security_stance=scorecard.action_stance,
-                currency=local_currency,
-                action_reasoning=missing_fx_reason or "Missing valid FX rate for cross-currency action evaluation",
-                status="unavailable",
-            )
-
-        return self._action_engine.compute_portfolio_action(
-            ticker=san_ticker,
-            market=resolved_market,
-            scorecard=scorecard,
-            quant_signals=quant_signals,
-            policy=policy,
-            portfolio_state=action_state,
-            current_price=effective_price,
-        )

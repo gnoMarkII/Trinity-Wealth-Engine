@@ -762,8 +762,6 @@ def get_portfolio_advisory_service():
         PortfolioStateAdapter,
     )
 
-    from tools.portfolio.adapters.portfolio_action_adapter import DefaultPortfolioActionEngineAdapter
-
     vault_path = _get_vault_path()
     return PortfolioAdvisoryService(
         portfolio_reader=PortfolioStateAdapter(),
@@ -772,7 +770,6 @@ def get_portfolio_advisory_service():
         vault_port=AdvisoryVaultAdapter(vault_path=vault_path),
         synthesizer_port=AdvisorySynthesizerAdapter(),
         look_through_service=get_fund_look_through_service(),
-        action_engine=DefaultPortfolioActionEngineAdapter(),
         fund_performance_service=get_fund_performance_service(),
         policy_reader=_build_confirmed_policy_reader(),
     )

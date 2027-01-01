@@ -5,7 +5,6 @@ import pytest
 
 from agents.research_swarm_flow import (
     _has_entity_frontmatter,
-    _msg_role,
     classify_research_tasks,
     generate_manager_summary,
 )
@@ -51,19 +50,6 @@ class TestHasEntityFrontmatter:
         text = "   \n---\nentity_type: holding\n---"
         assert _has_entity_frontmatter(text)
 
-
-
-class TestMsgRole:
-    def test_human_message_returns_human(self):
-        assert _msg_role(HumanMessage(content="hi")) == "human"
-
-    def test_ai_message_returns_assistant(self):
-        assert _msg_role(AIMessage(content="response")) == "assistant"
-
-    def test_other_object_returns_assistant(self):
-        class FakeMsg:
-            content = "data"
-        assert _msg_role(FakeMsg()) == "assistant"
 
 
 class TestClassifyResearchTasks:

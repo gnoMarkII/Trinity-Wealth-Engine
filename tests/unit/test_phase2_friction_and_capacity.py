@@ -4,7 +4,6 @@ import pytest
 
 from core.portfolio_advisory.friction import (
     estimate_order_friction,
-    compute_rebalance_turnover_and_cost,
     OrderFrictionEstimate,
 )
 from core.portfolio_advisory.lot_rounding import (
@@ -16,7 +15,7 @@ from core.opportunity_finder.capacity import (
 )
 from core.opportunity_finder.models import OpportunityCandidate
 from tools.market.quant_engine import (
-    compute_amihud_illiquidity_20d,
+    compute_amihud_illiquidity_20d_with_metadata,
     _select_return_price_series,
 )
 
@@ -64,27 +63,6 @@ def test_estimate_order_friction_us():
     # Sell has SEC/TAF additional 2 bps: 12.0 bps total
     assert est_sell.explicit_fee_bps == Decimal("12.0")
     assert est_sell.explicit_fee_native == Decimal("12.00")
-
-
-def test_compute_rebalance_turnover_and_cost():
-    current_weights = {
-        "PTT": Decimal("40.0"),
-        "AAPL": Decimal("60.0"),
-    }
-    target_weights = {
-        "PTT": Decimal("50.0"),
-        "AAPL": Decimal("50.0"),
-    }
-    # abs diff: |50-40| + |50-60| = 10 + 10 = 20. Turnover = 20 / 2 = 10.00%
-    turnover_pct, cost_bps = compute_rebalance_turnover_and_cost(
-        current_weights_pct=current_weights,
-        target_weights_pct=target_weights,
-        one_way_cost_bps=Decimal("20.0"),
-    )
-
-    assert turnover_pct == Decimal("10.00")
-    # Cost = 2 * (10 / 100) * 20.0 = 4.0 bps
-    assert cost_bps == Decimal("4.0")
 
 
 def test_calculate_fee_inclusive_lot_sizing():
@@ -184,17 +162,17 @@ def test_compute_amihud_illiquidity_20d():
         "Volume": volumes,
     }, index=dates)
 
-    amihud = compute_amihud_illiquidity_20d(df)
+    amihud = compute_amihud_illiquidity_20d_with_metadata(df)["value"]
     assert amihud is not None
     assert amihud > 0.0
 
     # Insufficient data
-    assert compute_amihud_illiquidity_20d(df.head(3)) is None
+    assert compute_amihud_illiquidity_20d_with_metadata(df.head(3))["value"] is None
 
     # Zero volume
     df_zero_vol = df.copy()
     df_zero_vol["Volume"] = 0.0
-    assert compute_amihud_illiquidity_20d(df_zero_vol) is None
+    assert compute_amihud_illiquidity_20d_with_metadata(df_zero_vol)["value"] is None
 
 
 def test_select_return_price_series():
@@ -368,7 +346,6 @@ def test_w02_capacity_fail_closed_on_zero_or_non_finite_adtv():
 
 def test_w05_amihud_inf_negative_guard_and_metadata_provenance():
     """W05: Non-finite Adj Close/Inf/double-negative Close*Volume excluded; metadata exposes basis and status."""
-    from tools.market.quant_engine import compute_amihud_illiquidity_20d_with_metadata
 
     dates = pd.date_range("2026-01-01", periods=10, freq="B")
     # Adj Close contains inf -> _select_return_price_series must fall back to Close
@@ -397,4 +374,4 @@ def test_w05_amihud_inf_negative_guard_and_metadata_provenance():
         },
         index=dates,
     )
-    assert compute_amihud_illiquidity_20d(df_double_neg) is None
+    assert compute_amihud_illiquidity_20d_with_metadata(df_double_neg)["value"] is None

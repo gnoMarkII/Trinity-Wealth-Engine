@@ -7,7 +7,6 @@ from core.portfolio_advisory.circuit_breaker import (
     DrawdownPostureTier,
     PortfolioDrawdownPosture,
     evaluate_drawdown_circuit_breaker,
-    compute_realized_tracking_error,
 )
 from tests.analyses import views
 
@@ -52,29 +51,6 @@ def test_drawdown_posture_graduated_tiers():
     assert any("EMERGENCY DEFENSIVE MODE" in r for r in p_18.action_restrictions)
 
 
-def test_realized_tracking_error():
-    # 1. Identical returns -> TE 0.00%
-    rets_p = [Decimal("0.01")] * 20
-    rets_b = [Decimal("0.01")] * 20
-    te_zero = compute_realized_tracking_error(rets_p, rets_b)
-    assert te_zero == Decimal("0.00")
-
-    # 2. Constant alpha (e.g. +10 bps daily) -> std of excess return is 0 -> TE 0.00%
-    rets_p_const = [Decimal("0.011")] * 20
-    te_const = compute_realized_tracking_error(rets_p_const, rets_b)
-    assert te_const == Decimal("0.00")
-
-    # 3. Variable excess returns -> non-zero tracking error
-    # Alternate +1% and -1% relative to benchmark
-    rets_p_var = [Decimal("0.02") if i % 2 == 0 else Decimal("0.00") for i in range(20)]
-    te_var = compute_realized_tracking_error(rets_p_var, rets_b)
-    assert te_var is not None
-    assert te_var > Decimal("10.0")  # ~1% daily std * sqrt(252) = ~15.87%
-
-    # 4. Insufficient data (< 10 observations)
-    assert compute_realized_tracking_error(rets_p[:5], rets_b[:5]) is None
-
-
 def test_r16_unrounded_threshold_boundaries_validation_and_engine_enforcement():
     """R16 / W03: Unrounded DD comparison, invalid threshold rejection, unknown peak, TE alignment, and engine effect."""
     from core.portfolio_advisory.engine import evaluate_portfolio_advisory
@@ -106,10 +82,6 @@ def test_r16_unrounded_threshold_boundaries_validation_and_engine_enforcement():
     assert unk.is_peak_available is False
     assert unk.status == "UNAVAILABLE_UNKNOWN_PEAK"
     assert unk.posture_tier == DrawdownPostureTier.NORMAL
-
-    # Tracking error rejects mismatched series length
-    with pytest.raises(ValueError, match="mismatch"):
-        compute_realized_tracking_error([Decimal("0.01")] * 11, [Decimal("0.01")] * 10)
 
     # Engine enforcement: Tier-2 allows Core with conv 9.0 (>= 8.5), throttles Core conv 8.0 and Satellite conv 9.5;
     # Tier-3 halts all new buys.

@@ -14,9 +14,7 @@ from schemas.macro_schemas import (
 from tools.macro.scoring import (
     _determine_economic_state,
     _calculate_us_recession_risk,
-    _calculate_recession_probability,
     _get_global_risk_sentiment,
-    _calculate_matrix_scores_from_markdown,
     _calculate_matrix_scores_from_observables,
 )
 from tools.macro.evaluation import _apply_validity, _add_relative_observables
@@ -47,56 +45,47 @@ def test_us_recession_risk_does_not_blend_other_countries():
     assert risk is not None
     assert 0.0 <= risk <= 1.0
 
-    # matrices without United States must NOT blend other countries (e.g. Thailand, Euro Area)
-    matrices = {
-        "Thailand": {"growth": -1.0, "monetary": -1.0},
-        "Euro Area": {"growth": -0.8, "monetary": -0.8},
-    }
-    prob = _calculate_recession_probability(matrices, 1.0)
-    assert prob is None  # Fail closed rather than blending non-US countries or inventing 0.5
+
+def _observable(region, indicator, value, **extra):
+    return MarketObservable(
+        observable_id=f"obs_{region}_{indicator}",
+        asset_bucket="equities",
+        region=region,
+        indicator=indicator,
+        value=str(value),
+        unit="%",
+        observed_at="2026-09-25",
+        source_file="test.md",
+        **{"is_valid": True, "status": "verified", "metadata": {"val": value, "prev": value, "ma": value}, **extra},
+    )
+
+
+def _us_monetary_score(core_pce):
+    scores = _calculate_matrix_scores_from_observables([
+        _observable("United States", "Fed Funds Rate", 5.25),
+        _observable("United States", "Core PCE", core_pce),
+    ])
+    return scores["United States"]["monetary"]
 
 
 def test_real_rate_calculation_rejects_raw_index():
-    # Snapshot where Core PCE is raw index level (122.5) instead of % YoY
-    md_raw_index = """# United States
-| ดัชนี | ค่าล่าสุด | ก่อนหน้า | MA ย้อนหลัง |
-|-------|----------|----------|------------|
-| **Fed Funds Rate** | 5.25% | 5.25% | 5.25% |
-| **Core PCE** | 122.5 | 121.8 | 120.0 |
-"""
-    scores = _calculate_matrix_scores_from_markdown(md_raw_index)
-    us = scores.get("United States", {})
-    # Since PCE is > 30.0, real rate was skipped, and with no 10Y-2Y, monetary score is None
-    assert us.get("monetary") is None
-
-    # Snapshot where Core PCE is valid YoY % (2.6%)
-    md_yoy = """# United States
-| ดัชนี | ค่าล่าสุด | ก่อนหน้า | MA ย้อนหลัง |
-|-------|----------|----------|------------|
-| **Fed Funds Rate** | 5.25% | 5.25% | 5.25% |
-| **Core PCE** | 2.6% | 2.7% | 2.8% |
-"""
-    scores_yoy = _calculate_matrix_scores_from_markdown(md_yoy)
-    us_yoy = scores_yoy.get("United States", {})
+    # Core PCE as a raw index level (122.5) instead of % YoY: no real rate, so no score
+    assert _us_monetary_score(122.5) is None
     # 5.25 - 2.6 = 2.65 > 1.0 => monetary score is -1.0 (restrictive)
-    assert us_yoy.get("monetary") == -1.0
+    assert _us_monetary_score(2.6) == -1.0
 
 
 def test_thai_mock_rejection_marks_thai_state_unknown():
-    fixture_path = Path("tests/fixtures/macro/thai_mock_rejection.json")
-    with open(fixture_path, "r", encoding="utf-8") as f:
-        fixture = json.load(f)
-
-    thai_md = fixture["mock_markdown_snapshot"]
-    scores = _calculate_matrix_scores_from_markdown(thai_md)
-    thai = scores.get("Thailand", {})
-
-    # Since all growth/inflation metrics were mock, final growth & inflation are None
-    assert thai.get("growth") is None
-    assert thai.get("inflation") is None
-    assert thai.get("state") == EconomicState.UNKNOWN.value
-    assert thai.get("confidence") == 0.0
-    assert len(thai.get("data_gaps", [])) >= 2
+    scores = _calculate_matrix_scores_from_observables([
+        _observable("Thailand", "Real GDP [Mock]", 2.5, is_valid=False, status="mock"),
+        _observable("Thailand", "CPI [Mock]", 1.2, is_valid=False, status="mock"),
+    ])
+    thai = scores["Thailand"]
+    assert thai["growth"] is None
+    assert thai["inflation"] is None
+    assert thai["state"] == EconomicState.UNKNOWN.value
+    assert thai["confidence"] == 0.0
+    assert len(thai["data_gaps"]) >= 2
 
 
 def test_apply_validity_rejects_mock_and_stale():

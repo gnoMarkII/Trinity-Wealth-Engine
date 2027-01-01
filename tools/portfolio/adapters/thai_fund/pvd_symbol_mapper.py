@@ -39,12 +39,6 @@ _PVD_TO_MUTUAL_FUND_MAP: dict[str, str] = {
 }
 
 
-def is_pvd_symbol(symbol: str) -> bool:
-    """Check if symbol corresponds to a known PVD scheme code."""
-    norm = symbol.strip().upper()
-    return norm.startswith("PVD_") or norm in _PVD_TO_MUTUAL_FUND_MAP
-
-
 def resolve_pvd_symbol(symbol: str) -> Tuple[str, bool]:
     """Resolve PVD symbol to underlying Thai mutual fund symbol.
     

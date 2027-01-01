@@ -9,16 +9,6 @@ log = get_logger(__name__)
 
 Market = Literal["TH", "US"]
 
-def _normalize_yf_ticker(ticker: str, market: Market = "US") -> str:
-    """แปลง ticker → format ที่ yfinance รู้จัก
-    TH: เติม .BK ถ้ายังไม่มี (SET listings เช่น PTT → PTT.BK)
-    US: คืนตรงๆ (NYSE/Nasdaq ไม่ต้อง suffix)
-    """
-    sym = ticker.strip().upper()
-    if market == "TH" and not sym.endswith(".BK"):
-        return f"{sym}.BK"
-    return sym
-
 def _currency_for(market: Market) -> str:
     """Derive currency code ของรายงานราคา/งบจาก market"""
     return "THB" if market == "TH" else "USD"
@@ -61,25 +51,3 @@ def _fmt_large(value, currency_code: str = "USD") -> str:
     if v >= 1e6:
         return f"{v / 1e6:.2f}M {currency_code}"
     return f"{v:.0f} {currency_code}"
-
-def _fmt_fin(value, currency_code: str = "USD") -> str:
-    """แปลงตัวเลขงบการเงินเป็น B/M พร้อมสกุล (default USD) — คืน N/A ถ้า None/NaN"""
-    if value is None:
-        return "N/A"
-    try:
-        v = float(value)
-        if pd.isna(v):
-            return "N/A"
-        neg = v < 0
-        a = abs(v)
-        if a >= 1e12:
-            s = f"{a / 1e12:.2f}T"
-        elif a >= 1e9:
-            s = f"{a / 1e9:.2f}B"
-        elif a >= 1e6:
-            s = f"{a / 1e6:.2f}M"
-        else:
-            s = f"{a:.0f}"
-        return f"-{s} {currency_code}" if neg else f"{s} {currency_code}"
-    except (TypeError, ValueError):
-        return "N/A"
