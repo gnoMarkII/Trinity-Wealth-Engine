@@ -13,6 +13,7 @@ from typing import Optional
 
 from core.company_data.models import CompanyAnswer, Part, to_text
 from core.data_health import Outcome, reason_of, report
+from tools._sqlite import switch_to_wal
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ class SqliteCompanyStore:
     def _connect(self) -> sqlite3.Connection:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self._path, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
+        switch_to_wal(conn)
         conn.executescript(_SCHEMA)
         return conn
 

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Optional
 
+from tools._sqlite import switch_to_wal
 from tools.archivist.runtime_layout import runtime_root_for
 from tools.archivist.vault_paths import VaultPaths
 from tools.portfolio.history_codec import (
@@ -82,7 +83,7 @@ class PortfolioTransactionStore:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, factory=self._ClosingConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute("PRAGMA journal_mode=WAL")
+        switch_to_wal(conn)
         return conn
 
     def _initialize(self) -> None:

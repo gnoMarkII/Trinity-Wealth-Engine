@@ -5,6 +5,7 @@ import sqlite3
 import threading
 
 from api.config import get_state_db_path
+from tools._sqlite import switch_to_wal
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -1196,8 +1197,8 @@ def get_connection(
     try:
         try:
             conn.execute("PRAGMA busy_timeout=30000")
-            conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
+            switch_to_wal(conn)
         except sqlite3.OperationalError:
             pass
         conn.row_factory = sqlite3.Row

@@ -17,6 +17,7 @@ from filelock import FileLock
 
 from application.knowledge.ports import NoteCatalogEntry, NoteCatalogPort
 from core.logger import get_logger
+from tools._sqlite import switch_to_wal
 from tools.archivist.metadata import (
     normalize_legacy_metadata,
     parse_note,
@@ -104,7 +105,7 @@ class SqliteNoteCatalogAdapter(NoteCatalogPort):
             conn = sqlite3.connect(str(self._db_path), timeout=30.0, factory=_ClosingConnection)
         conn.row_factory = sqlite3.Row
         if not self._read_only:
-            conn.execute("PRAGMA journal_mode=WAL;")
+            switch_to_wal(conn)
             conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA busy_timeout=5000;")
         return conn

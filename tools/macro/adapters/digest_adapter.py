@@ -1,4 +1,5 @@
 """Concrete adapters implementing Digest application ports."""
+import hashlib
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -43,6 +44,11 @@ from tools.macro.news_radar import fetch_fresh_news_candidates
 from core.portfolio.security_identity import bare_symbol
 
 logger = get_logger(__name__)
+
+
+def _news_id(link: str, title: str) -> str:
+    """The same article keeps its id across fetches and restarts, so what the user left out stays out."""
+    return "news_" + hashlib.sha256(f"{link}\n{title}".encode("utf-8")).hexdigest()[:16]
 
 
 def _is_mock_mode() -> bool:
@@ -213,7 +219,7 @@ class DigestCandidateFetcherAdapter(DigestCandidateFetcherPort):
         )
 
         news_candidates: List[PreLLMNewsCandidate] = []
-        for idx, it in enumerate(raw_news, 1):
+        for it in raw_news:
             title = it.get("title", "")
             summary = it.get("summary", "")
             full_text = f"{title} {summary}"
@@ -224,9 +230,8 @@ class DigestCandidateFetcherAdapter(DigestCandidateFetcherPort):
                 holdings_map=holdings_map,
             )
 
-            cid = f"news_{idx}_{abs(hash(it.get('link', '') + title)) % 1000000}"
             news_candidates.append(PreLLMNewsCandidate(
-                candidate_id=cid,
+                candidate_id=_news_id(it.get("link") or "", title),
                 title=title,
                 summary=summary,
                 source=it.get("source", "RSS"),
