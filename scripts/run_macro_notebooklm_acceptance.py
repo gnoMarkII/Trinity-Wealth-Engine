@@ -306,7 +306,13 @@ class MacroNotebookLMAcceptanceOrchestrator:
 
         key_files = [
             "tools/macro/adapters/macro_corpus_adapter.py",
-            "tools/macro/notebooklm_bundle_formatter.py",
+            "tools/macro/notebooklm/shared.py",
+            "tools/macro/notebooklm/report.py",
+            "tools/macro/notebooklm/us_market.py",
+            "tools/macro/notebooklm/thai_market.py",
+            "tools/macro/notebooklm/global_notes.py",
+            "tools/macro/notebooklm/news.py",
+            "tools/macro/notebooklm/sectors_appendix.py",
             "tools/macro/notebooklm_bundle_builder.py",
             "tools/content/notebooklm/research_export_manifest.py",
             "tools/content/notebooklm/research_export_pipeline.py",

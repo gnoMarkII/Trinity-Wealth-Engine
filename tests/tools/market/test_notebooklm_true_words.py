@@ -3,7 +3,9 @@ import pytest
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
 from tests.analyses import raw_signals
-from tools.market.notebooklm_bundle_formatter import format_financials, format_latest_analysis, format_market_derivatives
+from tools.market.notebooklm.analysis import format_latest_analysis
+from tools.market.notebooklm.financials import format_financials
+from tools.market.notebooklm.market import format_market_derivatives
 
 
 def _snapshot(history=None, **quant):

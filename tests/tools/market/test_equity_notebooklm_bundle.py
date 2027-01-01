@@ -6,16 +6,17 @@ import pytest
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
 from tests.analyses import raw_report, raw_signals
 from tools.market.notebooklm_bundle_builder import EquityExportBundleBuilder
-from tools.market.notebooklm_bundle_formatter import (
+from tools.market.notebooklm.analysis import format_historical_analyses, format_latest_analysis
+from tools.market.notebooklm.context import format_research_guide
+from tools.market.notebooklm.financials import (
     format_earnings_calls,
     format_financials,
-    format_historical_analyses,
     format_insider_ownership,
-    format_latest_analysis,
+)
+from tools.market.notebooklm.market import (
     format_market_derivatives,
     format_news_and_references,
     format_price_and_notes,
-    format_research_guide,
     format_structured_appendix,
 )
 
@@ -1528,7 +1529,7 @@ def test_equity_builder_hash_includes_all_parity_fields_and_part09_completeness(
     """Verify content_hash reacts to all 5 previously omitted fields and Part 09 includes full corpus without contracts."""
     from dataclasses import replace
     from tools.market.notebooklm_bundle_builder import EquityExportBundleBuilder
-    from tools.market.notebooklm_bundle_formatter import format_structured_appendix
+    from tools.market.notebooklm.market import format_structured_appendix
 
     builder = EquityExportBundleBuilder(export_root=tmp_path / "bundles")
     base_dir, base_hash, base_inv = builder.build_bundle("eq_base", sample_equity_snapshot)
@@ -1591,13 +1592,15 @@ def test_equity_builder_hash_includes_all_parity_fields_and_part09_completeness(
 def test_equity_canonical_macro_digest_sec_facts_and_untruncated_parts(sample_equity_snapshot):
     """Verify Part 01 @Macro/@Digest canonical schemas, Part 03 SEC XBRL facts + full Financials v6, and no truncation caps."""
     from dataclasses import replace
-    from tools.market.notebooklm_bundle_formatter import (
-        format_latest_analysis,
+    from tools.market.notebooklm.analysis import format_latest_analysis
+    from tools.market.notebooklm.financials import (
+        format_earnings_calls,
         format_financials,
         format_insider_ownership,
-        format_earnings_calls,
-        format_news_and_references,
+    )
+    from tools.market.notebooklm.market import (
         format_market_derivatives,
+        format_news_and_references,
         format_price_and_notes,
     )
 
@@ -2487,11 +2490,13 @@ def test_equity_formatter_and_appendix_parity_completeness():
     """Verify formatter fixes across Parts 01/03/04/05/07/08 and Part 09 JSON completeness without raw contracts."""
     import json
     from tools.market.adapters.equity_corpus_adapter import EquityCorpusSnapshot
-    from tools.market.notebooklm_bundle_formatter import (
+    from tools.market.notebooklm.analysis import format_latest_analysis
+    from tools.market.notebooklm.financials import (
         _fmt_fin_cell,
         format_earnings_calls,
         format_insider_ownership,
-        format_latest_analysis,
+    )
+    from tools.market.notebooklm.market import (
         format_market_derivatives,
         format_price_and_notes,
         format_structured_appendix,
@@ -2811,10 +2816,9 @@ def test_equity_full_retention_schema_alignment_and_composition_wiring(tmp_path:
     )
     from tools.market.adapters.equity_corpus_adapter import EquityCorpusSnapshot
     from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
-    from tools.market.notebooklm_bundle_formatter import (
-        format_financials,
-        format_historical_analyses,
-        format_latest_analysis,
+    from tools.market.notebooklm.analysis import format_historical_analyses, format_latest_analysis
+    from tools.market.notebooklm.financials import format_financials
+    from tools.market.notebooklm.market import (
         format_market_derivatives,
         format_price_and_notes,
         format_structured_appendix,
@@ -3087,7 +3091,7 @@ def test_equity_corpus_deduplicates_identical_insider_db_and_eliminates_false_se
 ):
     from tools.market.adapters.equity_corpus_adapter import EquityCorpusAdapter
     from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
-    from tools.market.notebooklm_bundle_formatter import format_structured_appendix
+    from tools.market.notebooklm.market import format_structured_appendix
 
     query = EquityVaultQueryAdapter(vault_path=tmp_path)
     monkeypatch.setattr(query, "get_detail", lambda ticker: {"ticker": ticker, "quant_signals": {}})

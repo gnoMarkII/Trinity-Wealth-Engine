@@ -20,17 +20,16 @@ from application.macro.notebooklm_export_ports import (
     MacroCorpusSnapshot,
     MacroExportBundlePort,
 )
-from tools.macro.notebooklm_bundle_formatter import (
+from tools.macro.notebooklm.global_notes import format_global_and_catalog_notes
+from tools.macro.notebooklm.news import format_news_and_references
+from tools.macro.notebooklm.report import (
     format_current_macro_report,
-    format_global_and_catalog_notes,
     format_historical_reports,
-    format_news_and_references,
     format_research_guide,
-    format_sector_rotation,
-    format_structured_appendix,
-    format_thailand_market_observables,
-    format_us_market_observables,
 )
+from tools.macro.notebooklm.sectors_appendix import format_sector_rotation, format_structured_appendix
+from tools.macro.notebooklm.thai_market import format_thailand_market_observables
+from tools.macro.notebooklm.us_market import format_us_market_observables
 
 
 def _compute_sha256(data: bytes) -> str:

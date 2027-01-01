@@ -14,7 +14,7 @@ from tools.market import financial_autopsy
 from tools.market.asset_resolver import AssetClass, ResolvedAsset
 from tools.market.fundamentals_currency import normalize_fundamentals
 from tools.market.fx_quote import FxQuote
-from tools.market.notebooklm_bundle_formatter import format_financials
+from tools.market.notebooklm.financials import format_financials
 from tools.market.terminal_v2.adapters.sec_edgar_adapter import SecEdgarAdapter
 
 # symbol, market, price currency, currency the quote claims, currency of the accounts

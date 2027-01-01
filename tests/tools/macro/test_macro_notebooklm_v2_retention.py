@@ -8,7 +8,7 @@ from application.macro.notebooklm_export_ports import MacroCorpusSnapshot
 from tools._atomic_io import _atomic_write_to
 from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
 from tools.macro.adapters.strategy_vault_adapter import StrategyVaultAdapter
-from tools.macro.notebooklm_bundle_formatter import format_structured_appendix
+from tools.macro.notebooklm.sectors_appendix import format_structured_appendix
 
 
 def write_json(path, payload):

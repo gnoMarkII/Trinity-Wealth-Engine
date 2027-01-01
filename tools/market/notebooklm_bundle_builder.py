@@ -21,16 +21,17 @@ from application.equity.notebooklm_export_ports import (
     EquityCorpusSnapshot,
     EquityExportBundlePort,
 )
-from tools.market.notebooklm_bundle_formatter import (
+from tools.market.notebooklm.analysis import format_historical_analyses, format_latest_analysis
+from tools.market.notebooklm.context import format_research_guide
+from tools.market.notebooklm.financials import (
     format_earnings_calls,
     format_financials,
-    format_historical_analyses,
     format_insider_ownership,
-    format_latest_analysis,
+)
+from tools.market.notebooklm.market import (
     format_market_derivatives,
     format_news_and_references,
     format_price_and_notes,
-    format_research_guide,
     format_structured_appendix,
 )
 

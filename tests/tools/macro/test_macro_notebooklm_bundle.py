@@ -6,17 +6,16 @@ from pathlib import Path
 import pytest
 
 from application.macro.notebooklm_export_ports import MacroCorpusSnapshot
-from tools.macro.notebooklm_bundle_formatter import (
-    format_research_guide,
+from tools.macro.notebooklm.global_notes import format_global_and_catalog_notes
+from tools.macro.notebooklm.news import format_news_and_references
+from tools.macro.notebooklm.report import (
     format_current_macro_report,
     format_historical_reports,
-    format_us_market_observables,
-    format_thailand_market_observables,
-    format_global_and_catalog_notes,
-    format_sector_rotation,
-    format_news_and_references,
-    format_structured_appendix,
+    format_research_guide,
 )
+from tools.macro.notebooklm.sectors_appendix import format_sector_rotation, format_structured_appendix
+from tools.macro.notebooklm.thai_market import format_thailand_market_observables
+from tools.macro.notebooklm.us_market import format_us_market_observables
 from tools.macro.notebooklm_bundle_builder import MacroExportBundleBuilder
 
 
@@ -923,7 +922,7 @@ def test_macro_complete_pipeline_weekly_digest_synthesized_funnel_and_all_observ
     from tools.macro import news_funnel_store
     from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
     from tools.macro.notebooklm_bundle_builder import MacroExportBundleBuilder
-    from tools.macro.notebooklm_bundle_formatter import format_structured_appendix
+    from tools.macro.notebooklm.sectors_appendix import format_structured_appendix
     from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
     # 1. Funnel store with pending (>160 char summary) AND synthesized events
@@ -1509,13 +1508,11 @@ def test_macro_full_retention_schema_and_runtime_wiring(tmp_path: Path, monkeypa
     from tools.archivist.runtime_layout import runtime_root_for
     from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
     from tools.macro.adapters.sector_snapshot_adapter import SectorSnapshotStore
-    from tools.macro.notebooklm_bundle_formatter import (
-        format_current_macro_report,
-        format_global_and_catalog_notes,
-        format_news_and_references,
-        format_sector_rotation,
-        format_us_market_observables,
-    )
+    from tools.macro.notebooklm.global_notes import format_global_and_catalog_notes
+    from tools.macro.notebooklm.news import format_news_and_references
+    from tools.macro.notebooklm.report import format_current_macro_report
+    from tools.macro.notebooklm.sectors_appendix import format_sector_rotation
+    from tools.macro.notebooklm.us_market import format_us_market_observables
     from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
     from schemas.sector_rotation_schemas import QuadrantTransitionEvent, SectorRotationSnapshot, SectorRow
 
@@ -1658,7 +1655,7 @@ def test_macro_full_retention_schema_and_runtime_wiring(tmp_path: Path, monkeypa
 
 
 def test_compact_sector_rotation_deduplicates_historical_points_while_preserving_latest_and_deltas():
-    from tools.macro.notebooklm_bundle_formatter import _compact_sector_rotation
+    from tools.macro.notebooklm.sectors_appendix import _compact_sector_rotation
 
     latest_snapshot = {
         "snapshot_id": "snap_latest",
@@ -1715,15 +1712,11 @@ def test_compact_sector_rotation_deduplicates_historical_points_while_preserving
 
 def test_macro_notebooklm_sanitizes_warnings_spread_units_country_routing_and_sector_bloat(tmp_path: Path):
     from tools.macro.adapters.macro_corpus_adapter import MacroCorpusAdapter
-    from tools.macro.notebooklm_bundle_formatter import (
-        _compact_sector_rotation,
-        format_current_macro_report,
-        format_global_and_catalog_notes,
-        format_research_guide,
-        format_structured_appendix,
-        format_thailand_market_observables,
-        format_us_market_observables,
-    )
+    from tools.macro.notebooklm.global_notes import format_global_and_catalog_notes
+    from tools.macro.notebooklm.report import format_current_macro_report, format_research_guide
+    from tools.macro.notebooklm.sectors_appendix import _compact_sector_rotation, format_structured_appendix
+    from tools.macro.notebooklm.thai_market import format_thailand_market_observables
+    from tools.macro.notebooklm.us_market import format_us_market_observables
     from tools.market.terminal_v2.application.cache import ThreadSafeTTLCache
 
     # 1. Verify cache_warmer + hard_data_provider hooks on MacroCorpusAdapter
@@ -2176,7 +2169,7 @@ def test_macro_notebooklm_cleans_legacy_notes_fiscal_health_country_labels_html_
 
 
 def test_render_spot_etf_flows_discloses_partial_session_when_major_issuers_missing():
-    from tools.macro.notebooklm_bundle_formatter import _render_spot_etf_flows
+    from tools.macro.notebooklm.global_notes import _render_spot_etf_flows
 
     lines: list[str] = []
     _render_spot_etf_flows(
