@@ -9,7 +9,7 @@
 
 For each stock:
 - "weight_pct": a number such as 8 or 7.5. Give more to what you trust more.
-- "reason": one to three sentences on why you hold it for this month. If it has warnings, say why you accept them. If it is in "results_before_held_until", say why you hold it through them, with the word "ประกาศงบ". If "news" of your note could change the business, say how you weigh it. If you hold it already, say whether "bought_because" still holds.
+- "reason": one to three sentences on why you hold it for this month. If "warnings" names the stock, name the most serious of its warnings, with the word "คำเตือน", and say why you accept it; if you cannot, leave the stock out. If it is in "results_before_held_until", say why you hold it through them, with the word "ประกาศงบ". If "news" of your note could change the business, say how you weigh it. If you hold it already, say whether "bought_because" still holds.
 - "cites": at least 2 values this reason rests on, name and number copied exactly from the table, your notes or the opened data. Opened values keep the part before the dot, such as "valuation.base_target_usd". A value that is "ไม่มีข้อมูล" cannot be cited. Values of "economy" may be added by name, such as "vix".
 
 "favourite": the one stock of the portfolio you trust most.

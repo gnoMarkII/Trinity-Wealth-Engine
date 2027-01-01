@@ -8,6 +8,7 @@ import sqlite3
 import pytest
 
 from application.arena.ports import AiUnavailableError, ResearchUnavailableError
+from application.arena.stock_list import FLAGS
 from core.arena.debate import borrowed_stocks, draft_lists
 from core.arena.models import CONTESTANTS, Bar, Pick
 from core.arena.stock_card import NO_DATA
@@ -566,6 +567,20 @@ def test_a_stock_held_through_its_results_needs_a_word_about_them(started):
     tries = [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "draft")]
     assert [a.status for a in tries] == ["rejected", "ok"]
     assert {p.split(":")[0] for p in tries[0].problems} == ahead.keys() & {p["symbol"] for p in tries[0].content["picks"]}
+
+
+def test_a_stock_with_warnings_needs_a_word_about_them(started):
+    chosen = [s.symbol for s in STOCKS[:20]]
+    odd, near = chosen[::2], chosen[1::2]
+    started.stocks.flags = {s: ("กำไรลดลง",) for s in odd} | {s: (FLAGS["earnings_soon"],) for s in near}
+    told = lambda usual: {**usual, "picks": [{**p, "reason": "รับคำเตือนเรื่องกำไรได้เพราะเป็นรอบของสินค้า"} for p in usual["picks"]]}
+    started.ai.replace = {(school, "draft"): [lambda usual: usual, told] for school in SCHOOLS}
+    started.at(START)
+    warned = shown(started, "value", "draft")["warnings"]
+    assert warned and all("กำไรลดลง" in warned[s] for s in warned.keys() & set(odd))
+    tries = [a for a in started.store.answers(1, START) if (a.contestant_id, a.step) == ("ai-value", "draft")]
+    assert [a.status for a in tries] == ["rejected", "ok"]
+    assert {p.split(":")[0] for p in tries[0].problems} == set(odd) & {p["symbol"] for p in tries[0].content["picks"]} != set()
 
 
 def test_a_portfolio_is_not_lost_over_a_missing_word(started):

@@ -78,6 +78,7 @@ const PROBLEMS: [RegExp, (...found: string[]) => string][] = [
   [/^touched must say.*missing: (.+)$/, (symbols) => `ไม่ได้บอกว่าข่าวกระทบหุ้นที่ถือบางตัวอย่างไร: ${symbols}`],
   [/^(\S+): no news, though.*$/, (symbol) => `${symbol} มีข่าวแต่ไม่ได้เขียนถึง`],
   [/^(\S+): results come on .*$/, (symbol) => `${symbol} จะประกาศงบในรอบนี้ แต่ไม่ได้บอกว่าทำไมถึงถือข้าม`],
+  [/^(\S+): warnings not answered: .*$/, (symbol) => `${symbol} มีคำเตือน แต่ไม่ได้บอกว่าทำไมถึงยอมรับ`],
   [/^(\S+): no moat_why$/, (symbol) => `${symbol} ไม่ได้ให้เหตุผลเรื่อง moat`],
   [/^(\S+): moat_from must say.*$/, (symbol) => `${symbol} ไม่ได้บอกว่า moat มาจากอะไร`],
   [/^(\S+): moat: (.+)$/, (symbol, problem) => `เรื่อง moat: ${problemTexts([`${symbol}: ${problem}`])[0]}`],

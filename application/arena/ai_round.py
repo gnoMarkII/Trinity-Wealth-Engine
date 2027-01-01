@@ -52,6 +52,7 @@ from application.arena.readiness import (
     stocks_item,
 )
 from application.arena.replies import convinced, objections_to, wrong_replies
+from application.arena.stock_list import FLAGS
 from core.arena.debate import Draft, draft_lists, stocks_to_debate
 from core.arena.models import Contestant, Pick, Rules
 from core.arena.rules import WEIGHT_STEP, cut_to_limits, first_session, month_after, month_of, must_not_buy, violations
@@ -74,6 +75,7 @@ ECONOMY_TRIES = 2  # a day; after that the latest report is used, or the numbers
 GO_ON_AFTER_ECONOMY = timedelta(minutes=5)  # the stock list may need the rest of the run
 # An answer and its corrections. The portfolio rests on all but the notes, so those get more.
 RESULTS_WORD = "ประกาศงบ"  # stands in the reason for a stock held through its results
+WARNING_WORD = "คำเตือน"  # stands in the reason for a stock with warnings on its card
 ATTEMPTS = {"shortlist": 4, "notes": 2, "draft": 4, "comment": 4, "final": 4, "event": 3}
 FETCH_AT_ONCE = 8  # stocks between two extensions of the lease
 MOST_MISSING = Decimal("0.25")  # of the stocks; more is the source failing
@@ -480,6 +482,7 @@ class Preparing:
             "your_notes": list(desk.notes),
             "opened": desk.opened,
             "table": short_table(list(desk.cards.values())),
+            "warnings": {s: list(c.warnings) for s, c in sorted(desk.cards.items()) if c.warnings},
             "results_before_held_until": self._results_ahead(desk),
         }
 
@@ -493,7 +496,7 @@ class Preparing:
             Job(d.contestant, "draft", "draft", self._desk_view(own, start),
                  lambda content, own=own: self._check_portfolio(content, own, start.macro),
                  lambda content, own=own: self._within_limits(content, own),
-                 wish=lambda content, own=own: self._silent_on_results(content, own))
+                 wish=lambda content, own=own: [*self._silent_on_results(content, own), *_silent_on_warnings(content, own)])
             for d in desks for own in [d.only(d.own)]
         ], is_needed)
         found = {}
@@ -566,7 +569,7 @@ class Preparing:
                     content, desk, start.macro, others, draft.picks, asked
                 ),
                 lambda content, desk=desk: self._within_limits(content, desk),
-                wish=lambda content, desk=desk: self._silent_on_results(content, desk),
+                wish=lambda content, desk=desk: [*self._silent_on_results(content, desk), *_silent_on_warnings(content, desk)],
             ))
         finals = self._ask(jobs)
         return {
@@ -824,6 +827,20 @@ def _check_notes(content: Content, group: Sequence[Card]) -> List[str]:
 def _silent_on_news(content: Content, group: Sequence[Card]) -> List[str]:
     with_news = {c.symbol for c in group if c.headlines}
     return [f"{n['symbol']}: no news, though its card has headlines" for n in content["notes"] if n["symbol"] in with_news and not n["news"].strip()]
+
+
+def _silent_on_warnings(content: Content, desk: _Desk) -> List[str]:
+    found = []
+    for pick in content.get("picks", []):
+        card = desk.cards.get(pick["symbol"])
+        # Results that are near have their own word
+        warnings = [w for w in card.warnings if w != FLAGS["earnings_soon"]] if card else []
+        if warnings and WARNING_WORD not in pick["reason"]:
+            found.append(
+                f"{pick['symbol']}: warnings not answered: {'; '.join(warnings)}. Name the most serious one in \"reason\", "
+                f"with the word {WARNING_WORD}, and say why you accept it. If you cannot, leave the stock out"
+            )
+    return found
 
 
 def _moat_problems(note: Mapping[str, Any], card: Card) -> List[str]:
