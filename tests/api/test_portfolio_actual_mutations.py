@@ -389,4 +389,34 @@ def test_transaction_ledger_sell_summary_calculation(authed_client, isolated_mut
     assert summary["total_realized_pnl_thb"] == 250.0
 
 
+@pytest.mark.parametrize("amount", ["NaN", "Infinity", "-Infinity"])
+def test_amounts_that_are_no_numbers_are_refused(authed_client, isolated_mutation_portfolio, amount):
+    trade = {"symbol": "DEMOA", "asset_type": "Stock", "action": "buy", "units": 1, "price": 1}
+    for path, body in [
+        ("trade", {**trade, "units": amount}),
+        ("trade", {**trade, "price": amount}),
+        ("cashflow", {"amount": amount, "action": "deposit"}),
+        ("income", {"income_type": "Other", "amount_thb": amount}),
+    ]:
+        assert authed_client.post(f"/api/portfolio/actual/{path}", json=body).status_code == 422
 
+
+def test_a_bare_nan_in_the_request_is_refused(authed_client, isolated_mutation_portfolio):
+    r = authed_client.post(
+        "/api/portfolio/actual/cashflow", content='{"amount": NaN, "action": "deposit"}', headers={"Content-Type": "application/json"}
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", "amount"]
+
+
+@pytest.mark.parametrize("symbol", ["../../X", "..", "A\\B", "C:X", "/X", "", "A\nB"])
+def test_a_symbol_that_could_name_another_folder_is_refused(authed_client, isolated_mutation_portfolio, symbol):
+    trade = {"symbol": symbol, "asset_type": "Stock", "action": "buy", "units": 1, "price": 1}
+    assert authed_client.post("/api/portfolio/actual/trade", json=trade).status_code == 422
+
+
+@pytest.mark.parametrize("symbol", ["BRK-B", "DEMO.BK", "DEMO&P500(E)", "GOLD-99.99", "0700.HK", "DEMO FUND", "สหกรณ์ตัวอย่าง"])
+def test_usual_symbols_can_still_be_bought(authed_client, isolated_mutation_portfolio, symbol):
+    trade = {"symbol": symbol, "asset_type": "Fund", "action": "buy", "units": 1, "price": 1}
+    r = authed_client.post("/api/portfolio/actual/trade", json=trade)
+    assert r.status_code == 200, r.text

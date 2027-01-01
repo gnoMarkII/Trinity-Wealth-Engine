@@ -3,7 +3,7 @@ import json
 from typing import Optional, List
 
 from tools.portfolio.domain.models import WatchlistState, WatchlistItem, _now_iso
-from tools.portfolio.domain.validator import validate_portfolio_id
+from tools.portfolio.domain.validator import validate_new_symbol, validate_portfolio_id
 from tools.portfolio.ports.watchlist_port import WatchlistRepositoryPort
 
 
@@ -144,6 +144,8 @@ class PortfolioWatchlistService:
             raise ValueError("target_price ต้องมากกว่า 0")
         state = self.watchlist_repo.load_watchlist(portfolio_id)
         item = next((it for it in state.items if it.symbol == clean_sym), None)
+        if item is None:
+            validate_new_symbol(clean_sym)
         if item:
             item.asset_type = asset_type
             item.target_price = target_price

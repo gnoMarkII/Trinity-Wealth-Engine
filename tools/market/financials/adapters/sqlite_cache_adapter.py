@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import logging
 from typing import Any, Optional
+from tools._sqlite import state_db_path
 from tools.market.financials.domain.models import FINANCIALS_SCHEMA_VERSION, FinancialStatementsDTO
 from tools.market.financials.ports.cache_port import CacheEntry, FinancialCachePort
 
@@ -23,7 +24,7 @@ class SQLiteCacheAdapter(FinancialCachePort):
     def _get_conn(self) -> Any:
         if self._conn_factory:
             return self._conn_factory()
-        path = self._db_path or os.getenv("WEBUI_STATE_DB_PATH", "./data/webui_state.db")
+        path = self._db_path or state_db_path()
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         conn.row_factory = sqlite3.Row
@@ -90,7 +91,7 @@ class SQLiteCacheAdapter(FinancialCachePort):
         """
         if self._conn_factory is not None:
             raise ValueError("Read-only cache reads require a file-backed db_path")
-        path = Path(self._db_path or os.getenv("WEBUI_STATE_DB_PATH", "./data/webui_state.db")).resolve()
+        path = Path(self._db_path or state_db_path()).resolve()
         if not path.is_file():
             return None
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:

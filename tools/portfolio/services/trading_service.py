@@ -42,7 +42,7 @@ from tools.portfolio.domain.calculations import (
     replay_symbol_ledger,
     value_coop_at_last_purchase,
 )
-from tools.portfolio.domain.validator import validate_not_future, validate_portfolio_id
+from tools.portfolio.domain.validator import validate_new_symbol, validate_not_future, validate_portfolio_id
 from tools.portfolio.ports.repository_port import PortfolioRepositoryPort
 from tools.portfolio.ports.price_port import MarketPricePort
 from tools.portfolio.ports.journal_port import TradeJournalPort
@@ -443,6 +443,8 @@ class PortfolioTradingService:
             raise ValueError("action ต้องเป็น 'buy' หรือ 'sell'")
         if currency not in ("THB", "USD"):
             raise ValueError("currency ต้องเป็น 'THB' หรือ 'USD'")
+        if action == "buy":
+            validate_new_symbol(clean_sym)
         validate_not_future(date, _now_iso())
 
         pid = validate_portfolio_id(portfolio_id)

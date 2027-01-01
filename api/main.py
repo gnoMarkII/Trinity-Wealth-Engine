@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -19,6 +20,7 @@ setup_logging()
 
 from api import auth, jobs, notebooklm_worker
 from api.db import get_connection, init_schema
+from api.error_mapping import invalid_request_response
 from api.routers.agents_router import router as agents_router
 from api.routers.arena_router import router as arena_router
 from api.routers.debug_router import router as debug_router
@@ -184,6 +186,7 @@ async def _running(app: FastAPI):
 
 
 app = FastAPI(title="Invest Agents Web UI", lifespan=lifespan)
+app.add_exception_handler(RequestValidationError, invalid_request_response)
 
 
 @app.middleware("http")

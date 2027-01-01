@@ -18,6 +18,12 @@ def validate_portfolio_id(portfolio_id: Optional[str] = "default") -> str:
     return pid
 
 
+def validate_new_symbol(symbol: str) -> None:
+    """Refuse a symbol that could name another folder; holdings and theses are kept in files named after it."""
+    if not symbol or not symbol[0].isalnum() or ".." in symbol or any(c in '\\:*?"<>|' or not c.isprintable() for c in symbol):
+        raise ValueError(f"ชื่อสินทรัพย์ไม่ถูกต้อง ({symbol}) — ต้องขึ้นต้นด้วยตัวอักษรหรือตัวเลข และไม่มี .. \\ : * ? \" < > |")
+
+
 def validate_not_future(day: Optional[str], today: str) -> None:
     """Refuse a date after today. Only the day counts: trades are stored at noon, which is still
     ahead in the morning."""

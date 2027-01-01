@@ -1,5 +1,7 @@
 import os
 
+from tools._sqlite import state_db_path
+
 SESSION_COOKIE_NAME = "invest_agents_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 วัน — ล็อกอินครั้งเดียว ไม่บล็อกการใช้งานประจำวัน
 
@@ -28,7 +30,7 @@ def get_cookie_secure() -> bool:
 
 
 def get_state_db_path() -> str:
-    return os.getenv("WEBUI_STATE_DB_PATH", "data/webui_state.sqlite")
+    return state_db_path()
 
 
 def enable_background_workers() -> bool:

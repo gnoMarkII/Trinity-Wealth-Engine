@@ -1,10 +1,16 @@
 """Portfolio, Positions, Transactions, and Goals API Schemas."""
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from datetime import date
 from decimal import Decimal
 
 from tools.portfolio.domain.trade_rows import with_lowercase_copies
+
+
+class _RequestDTO(BaseModel):
+    """What the web page sends: an amount that is not a number, or is endless, is refused here."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
 
 class CoopDividendYearDTO(BaseModel):
@@ -13,7 +19,7 @@ class CoopDividendYearDTO(BaseModel):
     pay_date: str
 
 
-class CoopDividendYearRequestDTO(BaseModel):
+class CoopDividendYearRequestDTO(_RequestDTO):
     """The dividend rate of one accounting year of cooperative shares."""
 
     rate_percent: float = Field(gt=0, le=100)
@@ -134,7 +140,7 @@ class AllocationTargetDTO(BaseModel):
     color: Optional[str] = None
 
 
-class EditIncomeRequestDTO(BaseModel):
+class EditIncomeRequestDTO(_RequestDTO):
     """Correct a recorded income; omitted fields keep their value."""
 
     amount_thb: Optional[float] = Field(default=None, gt=0)
@@ -142,7 +148,7 @@ class EditIncomeRequestDTO(BaseModel):
     notes: Optional[str] = None
 
 
-class ConfirmDividendRequestDTO(BaseModel):
+class ConfirmDividendRequestDTO(_RequestDTO):
     """A dividend past its pay date has arrived; ``amount`` is in the currency it was paid in."""
 
     symbol: str
@@ -222,12 +228,12 @@ class PortfolioMetaDTO(BaseModel):
     created_at: Optional[str] = None
 
 
-class CreatePortfolioRequestDTO(BaseModel):
+class CreatePortfolioRequestDTO(_RequestDTO):
     name: str
     portfolio_id: Optional[str] = None
 
 
-class RenamePortfolioRequestDTO(BaseModel):
+class RenamePortfolioRequestDTO(_RequestDTO):
     name: str
 
 
@@ -414,15 +420,15 @@ class JournalEntryDTO(BaseModel):
     content: str
 
 
-class UpsertAllocationTargetsRequestDTO(BaseModel):
+class UpsertAllocationTargetsRequestDTO(_RequestDTO):
     targets: list[AllocationTargetDTO] = []
 
 
-class AssignBucketRequestDTO(BaseModel):
+class AssignBucketRequestDTO(_RequestDTO):
     bucket_id: Optional[str] = None
 
 
-class BatchAssignBucketRequestDTO(BaseModel):
+class BatchAssignBucketRequestDTO(_RequestDTO):
     symbols: list[str] = []
     bucket_id: Optional[str] = None
 
@@ -432,7 +438,7 @@ class HoldingBucketAssignmentItemDTO(BaseModel):
     bucket_id: Optional[str] = None
 
 
-class BatchReassignHoldingsRequestDTO(BaseModel):
+class BatchReassignHoldingsRequestDTO(_RequestDTO):
     assignments: list[HoldingBucketAssignmentItemDTO] = []
 
 
@@ -454,11 +460,11 @@ class HoldingsBucketRecommendationResponseDTO(BaseModel):
     total_mismatched: int = 0
 
 
-class BatchRemoveHoldingsRequestDTO(BaseModel):
+class BatchRemoveHoldingsRequestDTO(_RequestDTO):
     symbols: list[str] = []
 
 
-class TradeRequestDTO(BaseModel):
+class TradeRequestDTO(_RequestDTO):
     symbol: str
     asset_type: str
     action: Literal["buy", "sell"]
@@ -551,11 +557,11 @@ class TransactionListResponseDTO(BaseModel):
     summary: TransactionSummaryDTO = Field(default_factory=TransactionSummaryDTO)
 
 
-class UpdateTransactionNoteRequestDTO(BaseModel):
+class UpdateTransactionNoteRequestDTO(_RequestDTO):
     notes: str = ""
 
 
-class EditTransactionRequestDTO(BaseModel):
+class EditTransactionRequestDTO(_RequestDTO):
     timestamp: Optional[str] = None
     units: Optional[float] = None
     price: Optional[float] = None
@@ -590,7 +596,7 @@ class SyncDividendsResponseDTO(BaseModel):
     details: dict[str, list[DividendRoundDTO]]
 
 
-class CashFlowRequestDTO(BaseModel):
+class CashFlowRequestDTO(_RequestDTO):
     amount: float
     action: Literal["deposit", "withdraw"]
     currency: Literal["THB", "USD"] = "THB"
@@ -619,7 +625,7 @@ class CashFlowItemDTO(BaseModel):
     with_trade: bool = False
 
 
-class IncomeRequestDTO(BaseModel):
+class IncomeRequestDTO(_RequestDTO):
     income_type: Literal["Dividend", "Interest", "Rental", "Other"]
     amount_thb: float
     source_symbol: Optional[str] = None
@@ -627,7 +633,7 @@ class IncomeRequestDTO(BaseModel):
     notes: str = ""
 
 
-class EditHoldingRequestDTO(BaseModel):
+class EditHoldingRequestDTO(_RequestDTO):
     units: Optional[float] = None
     avg_cost: Optional[float] = None
     accumulated_dividend_thb: Optional[float] = None
@@ -646,7 +652,7 @@ class EditHoldingRequestDTO(BaseModel):
     resume_dividend_sync: bool = False
 
 
-class UpsertWatchlistItemRequestDTO(BaseModel):
+class UpsertWatchlistItemRequestDTO(_RequestDTO):
     asset_type: str
     target_price: Optional[float] = None
     notes: str = ""
@@ -658,7 +664,7 @@ class UpsertWatchlistItemRequestDTO(BaseModel):
     target_price_basis: Optional[str] = None
 
 
-class UpsertGoalRequestDTO(BaseModel):
+class UpsertGoalRequestDTO(_RequestDTO):
     goal_type: Literal["nav_target", "cash_target", "passive_income_ytd", "bucket_target"]
     target_amount_thb: float
     deadline: Optional[str] = None
@@ -673,7 +679,7 @@ class UpsertGoalRequestDTO(BaseModel):
 
 
 
-class AppendJournalRequestDTO(BaseModel):
+class AppendJournalRequestDTO(_RequestDTO):
     entry: str
 
 

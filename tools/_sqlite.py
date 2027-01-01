@@ -1,8 +1,14 @@
-"""Shared helper for opening SQLite files."""
+"""Shared helpers for opening SQLite files."""
+import os
 import sqlite3
 import time
 
 _PAUSE_SECONDS = 0.02
+
+
+def state_db_path() -> str:
+    """The one database of the web app's state and caches."""
+    return os.getenv("WEBUI_STATE_DB_PATH") or "data/webui_state.sqlite"
 
 
 def switch_to_wal(conn: sqlite3.Connection, wait_seconds: float = 30.0) -> None:

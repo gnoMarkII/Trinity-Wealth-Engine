@@ -1,7 +1,6 @@
 """Accounts and prices that were fetched before."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -17,24 +16,16 @@ def _read_offline_cached_financials(ticker: str, market: str = "US") -> Optional
 
         clean_mkt, symbols_to_try = wiring()._resolve_candidate_symbols(ticker, market)
 
-        env_db = os.getenv("WEBUI_STATE_DB_PATH")
-        raw_dbs = [Path(env_db)] if env_db else [Path(get_state_db_path()), Path("data/webui_state.db")]
-
+        db_path = Path(get_state_db_path())
+        adapter = SQLiteCacheAdapter(db_path=str(db_path))
         read_errors: List[str] = []
-        seen_dbs: set[str] = set()
-        for db_path in raw_dbs:
-            key = str(db_path.resolve()) if db_path.exists() else str(db_path)
-            if key in seen_dbs or not db_path.is_file():
-                continue
-            seen_dbs.add(key)
-            adapter = SQLiteCacheAdapter(db_path=str(db_path))
-            for sym in symbols_to_try:
-                try:
-                    entry = adapter.get_read_only(clean_mkt, sym)
-                    if entry is not None and getattr(entry, "statements", None) is not None:
-                        return serialize_cache_object(entry.statements)
-                except Exception as exc:
-                    read_errors.append(f"{db_path.name}: {exc}")
+        for sym in symbols_to_try:
+            try:
+                entry = adapter.get_read_only(clean_mkt, sym)
+                if entry is not None and getattr(entry, "statements", None) is not None:
+                    return serialize_cache_object(entry.statements)
+            except Exception as exc:
+                read_errors.append(f"{db_path.name}: {exc}")
         if read_errors:
             raise ValueError("Failed to read retained financials: " + "; ".join(read_errors))
     except Exception as exc:

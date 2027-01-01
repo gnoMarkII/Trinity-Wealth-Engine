@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,6 +18,7 @@ from application.equity.notebooklm_export_ports import (
     EquityCorpusSnapshot,
 )
 from schemas.analysis_fields import Fields, fields_of_detail
+from tools._sqlite import state_db_path
 from tools.market.adapters.equity_vault_query_adapter import EquityVaultQueryAdapter
 from tools.market.notebooklm_history import analysis_fingerprint
 from tools.market.terminal_v2.application.cache import serialize_cache_object
@@ -454,24 +454,16 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         elif clean_mkt == "TH":
             symbols_to_try.insert(0, with_thai_suffix(clean))
 
-        env_db = os.getenv("WEBUI_STATE_DB_PATH")
-        if env_db:
-            candidate_dbs = [Path(env_db)]
-        else:
-            candidate_dbs = [Path("data/webui_state.sqlite"), Path("data/webui_state.db")]
-
+        db_path = Path(state_db_path())
+        adapter = SQLiteCacheAdapter(db_path=str(db_path))
         read_errors: List[str] = []
-        for db_path in candidate_dbs:
-            if not db_path.is_file():
-                continue
-            adapter = SQLiteCacheAdapter(db_path=str(db_path))
-            for sym in symbols_to_try:
-                try:
-                    entry = adapter.get_read_only(clean_mkt, sym)
-                    if entry is not None and getattr(entry, "statements", None) is not None:
-                        return serialize_cache_object(entry.statements)
-                except Exception as exc:
-                    read_errors.append(f"{db_path.name}: {exc}")
+        for sym in symbols_to_try:
+            try:
+                entry = adapter.get_read_only(clean_mkt, sym)
+                if entry is not None and getattr(entry, "statements", None) is not None:
+                    return serialize_cache_object(entry.statements)
+            except Exception as exc:
+                read_errors.append(f"{db_path.name}: {exc}")
         if read_errors:
             raise ValueError("Failed to read retained financials: " + "; ".join(read_errors))
         return None

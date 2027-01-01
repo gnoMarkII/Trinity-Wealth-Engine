@@ -34,8 +34,10 @@ try {
   }
 
   // 2. Read and compare
-  const currentContent = fs.readFileSync(currentTypesPath, 'utf-8').trim();
-  const tempContent = fs.readFileSync(tempTypesPath, 'utf-8').trim();
+  // Git on Windows checks the file out with CRLF line endings; the generator writes LF
+  const read = (file) => fs.readFileSync(file, 'utf-8').replaceAll('\r\n', '\n').trim();
+  const currentContent = read(currentTypesPath);
+  const tempContent = read(tempTypesPath);
 
   // Cleanup temp file
   fs.unlinkSync(tempTypesPath);

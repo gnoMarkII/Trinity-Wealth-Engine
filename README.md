@@ -110,7 +110,7 @@ AI คิดเลขผิดได้ ระบบจึงไม่ใช้ 
 
 สิ่งที่ต้องมี:
 
-- [Python 3.11 ขึ้นไป](https://www.python.org/downloads/)
+- [Python 3.11.5 ขึ้นไป](https://www.python.org/downloads/)
 - [uv](https://docs.astral.sh/uv/) สำหรับติดตั้งแพ็กเกจ Python
 - [Node.js](https://nodejs.org/) รุ่น 20 ตั้งแต่ 20.19 หรือรุ่น 22.12 ขึ้นไป
 - [Google Gemini API key](https://aistudio.google.com/app/apikey)

@@ -5,8 +5,8 @@ import time
 from pathlib import Path
 from typing import Optional, List, Dict, Set, Union
 
-import os
 from core.logger import get_logger
+from tools._sqlite import state_db_path
 from tools.portfolio.domain.models import PortfolioState, PortfolioMeta
 from tools.portfolio.domain.ledger_change import LedgerChange
 from tools.portfolio.domain.mutation import PortfolioMutation
@@ -133,7 +133,7 @@ class SqliteMirroredPortfolioRepository(PortfolioRepositoryPort):
         db_path: Optional[str] = None,
     ):
         self.underlying_repo = underlying_repo
-        self.db_path = db_path or os.getenv("WEBUI_STATE_DB_PATH", "./data/webui_state.db")
+        self.db_path = db_path or state_db_path()
 
     def unit_of_work(self, portfolio_id: str = "default") -> PortfolioUnitOfWork:
         pid = validate_portfolio_id(portfolio_id)

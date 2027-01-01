@@ -1,7 +1,11 @@
 """Centralized Domain Exception to HTTP Exception Mapping."""
+import math
 from contextlib import contextmanager
 from typing import Iterator
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from filelock import Timeout
 from pydantic import ValidationError
 
@@ -16,6 +20,12 @@ from tools.portfolio.domain.errors import (
 )
 
 logger = get_logger(__name__)
+
+
+async def invalid_request_response(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's own answer, except that NaN and Infinity are quoted: JSON cannot hold them as numbers."""
+    errors = jsonable_encoder(exc.errors(), custom_encoder={float: lambda v: v if math.isfinite(v) else str(v)})
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": errors})
 
 
 @contextmanager
