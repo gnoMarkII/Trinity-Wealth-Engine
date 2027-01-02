@@ -405,7 +405,7 @@ def default_run_fn(
     """Compatibility entry point delegating graph execution to the agent driver."""
     from agents.job_runner import run_job_workflow
     from api.db.adapters import SqliteJobRepositoryAdapter
-    from api.dependencies import get_single_stock_cap
+    from api.dependencies import get_margin_cycle_service, get_single_stock_cap
 
     run_job_workflow(
         state=SqliteJobRepositoryAdapter(),
@@ -416,4 +416,5 @@ def default_run_fn(
         scope=scope,
         resume_value=resume_value,
         stock_cap=get_single_stock_cap(),
+        cyclical_business=get_margin_cycle_service().for_the_text,
     )

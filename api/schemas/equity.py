@@ -300,6 +300,73 @@ class CompanyProfileDTO(BaseModel):
     checked_at: str
 
 
+class QuarterMarginDTO(BaseModel):
+    end: str
+    pct: float
+    after_gap: bool = Field(description="Quarters before it are missing, so no line leads to it")
+
+
+class MonthCloseDTO(BaseModel):
+    month: str = Field(description="YYYY-MM")
+    close: float = Field(description="Adjusted for splits, not for dividends")
+
+
+class MarginFallDTO(BaseModel):
+    high_end: str
+    high_pct: float
+    known_on: Optional[str] = Field(default=None, description="The day the highest margin was announced")
+    low_end: str
+    low_pct: float
+    is_over: bool = Field(description="Half of the fall has been regained")
+    price_after_year_pct: Optional[float] = Field(default=None, description="From the month of the announcement")
+    price_lowest_pct: Optional[float] = Field(default=None, description="The lowest month-end close on the way")
+
+
+class NormalEarningsDTO(BaseModel):
+    pe_now: Optional[float] = Field(default=None, description="On the profit of the last four quarters; null for a loss")
+    pe_at_average_profit: Optional[float] = Field(default=None, description="On the average yearly profit of five years")
+    pe_at_usual_margin: Optional[float] = Field(default=None, description="On today's revenue at the middle net margin of ten years")
+    profit_now: Optional[Literal["above_usual", "near_usual", "below_usual", "loss"]] = Field(
+        default=None, description="The last four quarters against both; far means that the two prices differ by half or more",
+    )
+
+
+class BookValueDTO(BaseModel):
+    """Price to book value; each past quarter at the close of the month of its announcement."""
+    now: float
+    usual: float = Field(description="The middle one")
+    lowest: float
+    highest: float
+    beats_pct: float = Field(description="Percent of the past quarters with a lower one than now")
+    since: str
+
+
+class DebtLoadDTO(BaseModel):
+    """Net debt in years of profit before interest, taxes and depreciation; null years for a loss."""
+    net_debt: float = Field(description="With every lease; below zero there is more cash than debt")
+    years_now: Optional[float] = Field(default=None, description="At the profit of the last twelve months")
+    years_at_average: Optional[float] = Field(default=None, description="At the average of five years")
+    weakest_profit: float = Field(description="Of the weakest of those five years")
+
+
+class MarginCycleDTO(BaseModel):
+    """A record of the past, never part of a score or advice."""
+    ticker: str
+    status: Literal["ok", "not_us", "no_gross_profit", "too_few_quarters"]
+    basis: Literal["gross", "operating"] = Field(description="Gross margin of each quarter, or for companies without one the operating margin of four quarters")
+    margins: list[QuarterMarginDTO] = Field(description="Oldest first")
+    beats_pct: Optional[float] = Field(default=None, description="Percent of the earlier quarters with a lower margin than the newest")
+    is_cyclical: bool = Field(description="The margin has fallen far at least twice")
+    falls: list[MarginFallDTO]
+    prices: list[MonthCloseDTO]
+    earnings: Optional[NormalEarningsDTO] = None
+    book_value: Optional[BookValueDTO] = Field(default=None, description="Only for a cyclical company")
+    debt: Optional[DebtLoadDTO] = Field(default=None, description="Only for a cyclical company")
+    missing: list[Literal["prices", "market_value"]] = Field(description="Sources that did not answer")
+    checked_at: str
+    is_old: bool = Field(description="The source did not answer today, so this is what it said at checked_at")
+
+
 class EarningsCallSummarizeRequest(BaseModel):
     period: str = Field(..., min_length=2, max_length=20, description="Earnings period, e.g. 'Q4 2024'")
     transcript: str = Field(..., min_length=20, max_length=120000, description="Raw earnings call transcript text")

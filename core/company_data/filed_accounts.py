@@ -15,7 +15,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.company_data.four_quarters import AccountsPeriod
 from core.equity_analytics.filed_facts import (
-    CAPITAL_EXPENDITURE, NET_INCOME, OPERATING_CASH_FLOW, OPERATING_PROFIT, SAME_DAY, TOTAL_REVENUE,
+    CAPITAL_EXPENDITURE, DEPRECIATION, NET_INCOME, OPERATING_CASH_FLOW, OPERATING_PROFIT, SAME_DAY, TOTAL_REVENUE,
     FiledAmount, FourQuarters, last_four_quarters, latest_filed,
 )
 
@@ -43,8 +43,7 @@ LINES: Mapping[str, Tuple[Recipe, ...]] = {
     ),
     "depreciation": (
         *_names(
-            "DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization",
-            "DepreciationAmortizationAndOther", "OtherDepreciationAndAmortization", "Depreciation",
+            *DEPRECIATION,
         ),
         (("Depreciation",), ("AmortizationOfIntangibleAssets",)),
         (("DepreciationAndAmortization",), ("AmortizationOfIntangibleAssets",)),

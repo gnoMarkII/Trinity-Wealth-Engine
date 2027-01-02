@@ -57,6 +57,9 @@ export const equityApi = {
   getCompanyProfile: (ticker: string, signal?: AbortSignal) =>
     cachedGet<import('./types').CompanyProfileDTO>(`/api/equity/${encodeURIComponent(ticker)}/company-profile`, 60_000, { signal }),
 
+  getMarginCycle: (ticker: string, signal?: AbortSignal) =>
+    cachedGet<import('./types').MarginCycleDTO>(`/api/equity/${encodeURIComponent(ticker)}/margin-cycle`, 60_000, { signal }),
+
   getEquityFinancials: (ticker: string, market?: 'US' | 'TH', forceRefresh = false, signal?: AbortSignal) => {
     const params = new URLSearchParams({ force_refresh: String(forceRefresh) })
     if (market) params.set('market', market)

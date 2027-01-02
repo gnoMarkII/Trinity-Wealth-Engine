@@ -8,6 +8,7 @@ import logging
 from typing import Any, Optional, Tuple
 
 from application.equity.refresh_ports import (
+    CyclicalBusiness,
     EquityNewsPort,
     EquityQuantPort,
     EquityRefreshPorts,
@@ -115,11 +116,14 @@ class DefaultEquitySynthesizerAdapter(EquitySynthesizerPort):
         return classify_llm_exception(exc)
 
 
-def build_default_equity_refresh_ports(stock_cap: StockCap = DEFAULT_STOCK_CAP) -> EquityRefreshPorts:
+def build_default_equity_refresh_ports(
+    stock_cap: StockCap = DEFAULT_STOCK_CAP, cyclical_business: CyclicalBusiness = lambda ticker: None,
+) -> EquityRefreshPorts:
     """Construct concrete EquityRefreshPorts for production job execution."""
     return EquityRefreshPorts(
         quant=DefaultEquityQuantAdapter(),
         news=DefaultEquityNewsAdapter(),
         vault=DefaultEquityVaultAdapter(stock_cap),
         synthesizer=DefaultEquitySynthesizerAdapter(),
+        cyclical_business=cyclical_business,
     )

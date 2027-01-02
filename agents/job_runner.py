@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from application.jobs.ports import JobRepositoryPort
 from core.logger import get_logger
@@ -119,6 +119,7 @@ def run_job_workflow(
     scope: str = "both",
     resume_value: Optional[dict[str, Any]] = None,
     stock_cap: StockCap = DEFAULT_STOCK_CAP,
+    cyclical_business: Callable[[str], Optional[Mapping[str, Any]]] = lambda ticker: None,
 ) -> None:
     """Run one graph and persist logs/status through the injected port."""
     from langgraph.checkpoint.sqlite import SqliteSaver
@@ -154,7 +155,7 @@ def run_job_workflow(
                     payload=refresh_payload,
                     job_repo=state,
                     job_id=job_id,
-                    ports=build_default_equity_refresh_ports(stock_cap),
+                    ports=build_default_equity_refresh_ports(stock_cap, cyclical_business),
                 )
             if terminal_status:
                 state.update_job_status(job_id, terminal_status, error_message=terminal_error)

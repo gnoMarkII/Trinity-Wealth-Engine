@@ -346,3 +346,11 @@ def test_headlines_come_with_the_data_and_a_failure_is_no_empty_list():
     found = research.fetch(["GOOD", "CALM", "DOWN"])
     assert [h["title"] for h in found["GOOD"].headlines] == ["GOOD opens plant"]
     assert found["CALM"].headlines == [] and found["DOWN"].headlines is None
+
+
+def test_only_a_profit_above_the_usual_one_is_warned_of():
+    facts = {"HIGH": "above_usual", "LOW": "below_usual"}
+    cyclical = lambda s: {"profit_now": facts[s], "times_margin_fell_hard": 3, "pe_if_margin_were_usual": 19.1} if s in facts else None
+    found = ArenaResearch(dict, dict, dict, signals=lambda s: json.dumps(SIGNALS), profile=PROFILE, cyclical=cyclical).fetch(["HIGH", "LOW", "NONE"])
+    assert [w for w in found["HIGH"].warnings if "วัฏจักร" in w and "19.1 เท่า" in w]
+    assert not [w for s in ("LOW", "NONE") for w in found[s].warnings if "วัฏจักร" in w]

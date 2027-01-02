@@ -134,5 +134,7 @@ def test_one_copy_per_process_and_the_same_data_folders():
     assert deps.get_portfolio_opportunity_service() is deps.get_portfolio_opportunity_service()
     assert screener._store._latest == ROOT / "data" / "screener" / "latest.json"
     assert deps.get_company_profile_service()._store._folder.parent == ROOT / "data" / "cache"
+    assert deps.get_margin_cycle_service() is deps.get_margin_cycle_service()
+    assert deps.get_margin_cycle_service()._store._folder == ROOT / "data" / "cache" / "margin_cycles"
     assert deps.get_second_source_service()._days._path == ROOT / "data" / "second_source.json"
     assert yearly._store._directory == ROOT / "data" / "portfolio_yearly"

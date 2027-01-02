@@ -8,6 +8,7 @@ import type {
 import { statementCurrencyPrefix } from '../../lib/statementCurrency'
 import { FinancialSummaryChart } from './FinancialSummaryChart'
 import { ContextTooltip } from './explainer'
+import { MarginCycle } from './MarginCycle'
 
 interface FinancialsTabProps {
   ticker: string
@@ -919,6 +920,7 @@ export function FinancialsTab({ ticker, market = 'US', currency }: FinancialsTab
           )}
         </div>
       )}
+      {market === 'US' && <MarginCycle ticker={ticker} />}
     </div>
   )
 }

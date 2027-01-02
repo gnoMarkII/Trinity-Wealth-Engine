@@ -47,6 +47,7 @@ from api.composition.equity_services import (  # noqa: F401
     get_equity_financials_service,
     get_revenue_parts,
     get_company_profile_service,
+    get_margin_cycle_service,
     get_equity_screener_service,
     get_screener_follow_up_service,
     get_stock_buzz_service,

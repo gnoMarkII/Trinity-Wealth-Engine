@@ -2320,6 +2320,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/equity/{ticker}/margin-cycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Margin Cycle */
+        get: operations["get_margin_cycle_api_equity__ticker__margin_cycle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/equity/{ticker}/financials": {
         parameters: {
             query?: never;
@@ -8073,6 +8090,30 @@ export interface components {
             /** Password */
             password?: string | null;
         };
+        /**
+         * BookValueDTO
+         * @description Price to book value; each past quarter at the close of the month of its announcement.
+         */
+        BookValueDTO: {
+            /** Now */
+            now: number;
+            /**
+             * Usual
+             * @description The middle one
+             */
+            usual: number;
+            /** Lowest */
+            lowest: number;
+            /** Highest */
+            highest: number;
+            /**
+             * Beats Pct
+             * @description Percent of the past quarters with a lower one than now
+             */
+            beats_pct: number;
+            /** Since */
+            since: string;
+        };
         /** BucketAllocationResponseDTO */
         BucketAllocationResponseDTO: {
             /** Warning */
@@ -9341,6 +9382,32 @@ export interface components {
              * @default false
              */
             is_challenged: boolean;
+        };
+        /**
+         * DebtLoadDTO
+         * @description Net debt in years of profit before interest, taxes and depreciation; null years for a loss.
+         */
+        DebtLoadDTO: {
+            /**
+             * Net Debt
+             * @description With every lease; below zero there is more cash than debt
+             */
+            net_debt: number;
+            /**
+             * Years Now
+             * @description At the profit of the last twelve months
+             */
+            years_now?: number | null;
+            /**
+             * Years At Average
+             * @description At the average of five years
+             */
+            years_at_average?: number | null;
+            /**
+             * Weakest Profit
+             * @description Of the weakest of those five years
+             */
+            weakest_profit: number;
         };
         /** DescribeNetWorthItemDTO */
         DescribeNetWorthItemDTO: {
@@ -13926,6 +13993,92 @@ export interface components {
             /** Portfolio Weight Percent */
             portfolio_weight_percent: string;
         };
+        /**
+         * MarginCycleDTO
+         * @description A record of the past, never part of a score or advice.
+         */
+        MarginCycleDTO: {
+            /** Ticker */
+            ticker: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "not_us" | "no_gross_profit" | "too_few_quarters";
+            /**
+             * Basis
+             * @description Gross margin of each quarter, or for companies without one the operating margin of four quarters
+             * @enum {string}
+             */
+            basis: "gross" | "operating";
+            /**
+             * Margins
+             * @description Oldest first
+             */
+            margins: components["schemas"]["QuarterMarginDTO"][];
+            /**
+             * Beats Pct
+             * @description Percent of the earlier quarters with a lower margin than the newest
+             */
+            beats_pct?: number | null;
+            /**
+             * Is Cyclical
+             * @description The margin has fallen far at least twice
+             */
+            is_cyclical: boolean;
+            /** Falls */
+            falls: components["schemas"]["MarginFallDTO"][];
+            /** Prices */
+            prices: components["schemas"]["MonthCloseDTO"][];
+            earnings?: components["schemas"]["NormalEarningsDTO"] | null;
+            /** @description Only for a cyclical company */
+            book_value?: components["schemas"]["BookValueDTO"] | null;
+            /** @description Only for a cyclical company */
+            debt?: components["schemas"]["DebtLoadDTO"] | null;
+            /**
+             * Missing
+             * @description Sources that did not answer
+             */
+            missing: ("prices" | "market_value")[];
+            /** Checked At */
+            checked_at: string;
+            /**
+             * Is Old
+             * @description The source did not answer today, so this is what it said at checked_at
+             */
+            is_old: boolean;
+        };
+        /** MarginFallDTO */
+        MarginFallDTO: {
+            /** High End */
+            high_end: string;
+            /** High Pct */
+            high_pct: number;
+            /**
+             * Known On
+             * @description The day the highest margin was announced
+             */
+            known_on?: string | null;
+            /** Low End */
+            low_end: string;
+            /** Low Pct */
+            low_pct: number;
+            /**
+             * Is Over
+             * @description Half of the fall has been regained
+             */
+            is_over: boolean;
+            /**
+             * Price After Year Pct
+             * @description From the month of the announcement
+             */
+            price_after_year_pct?: number | null;
+            /**
+             * Price Lowest Pct
+             * @description The lowest month-end close on the way
+             */
+            price_lowest_pct?: number | null;
+        };
         /** MarginMetricItem */
         MarginMetricItem: {
             /** Value Pct */
@@ -14121,6 +14274,19 @@ export interface components {
             deposited?: number | null;
             /** Withdrawn */
             withdrawn?: number | null;
+        };
+        /** MonthCloseDTO */
+        MonthCloseDTO: {
+            /**
+             * Month
+             * @description YYYY-MM
+             */
+            month: string;
+            /**
+             * Close
+             * @description Adjusted for splits, not for dividends
+             */
+            close: number;
         };
         /** MonthReturnDTO */
         MonthReturnDTO: {
@@ -14502,6 +14668,29 @@ export interface components {
             triage_source?: string | null;
             /** Triage Fallback Reason */
             triage_fallback_reason?: string | null;
+        };
+        /** NormalEarningsDTO */
+        NormalEarningsDTO: {
+            /**
+             * Pe Now
+             * @description On the profit of the last four quarters; null for a loss
+             */
+            pe_now?: number | null;
+            /**
+             * Pe At Average Profit
+             * @description On the average yearly profit of five years
+             */
+            pe_at_average_profit?: number | null;
+            /**
+             * Pe At Usual Margin
+             * @description On today's revenue at the middle net margin of ten years
+             */
+            pe_at_usual_margin?: number | null;
+            /**
+             * Profit Now
+             * @description The last four quarters against both; far means that the two prices differ by half or more
+             */
+            profit_now?: ("above_usual" | "near_usual" | "below_usual" | "loss") | null;
         };
         /** NotebookLMAvailableSourceDTO */
         NotebookLMAvailableSourceDTO: {
@@ -16945,6 +17134,18 @@ export interface components {
              * @default
              */
             details: string;
+        };
+        /** QuarterMarginDTO */
+        QuarterMarginDTO: {
+            /** End */
+            end: string;
+            /** Pct */
+            pct: number;
+            /**
+             * After Gap
+             * @description Quarters before it are missing, so no line leads to it
+             */
+            after_gap: boolean;
         };
         /** RecordAnswerRequest */
         RecordAnswerRequest: {
@@ -24814,6 +25015,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyProfileDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_margin_cycle_api_equity__ticker__margin_cycle_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticker: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarginCycleDTO"];
                 };
             };
             /** @description Validation Error */

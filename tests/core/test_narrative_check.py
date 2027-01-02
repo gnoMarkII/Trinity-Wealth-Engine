@@ -220,3 +220,12 @@ def test_a_bank_with_two_values_has_to_name_both():
 def test_debt_that_is_not_known_is_not_called_fine(text):
     assert "ไม่มีข้อมูลคุณภาพหนี้" in find_weak_points(text, {"data_quality_flags": ["missing_debt_quality_data:debt_quality"]})[0]
     assert find_weak_points(text, {"data_quality_flags": []}) == []
+
+
+@pytest.mark.parametrize("profit, text, is_asked", [
+    ("above_usual", "หุ้นถูกเพราะ P/E ต่ำ", True), ("below_usual", "P/E สูง", True), ("near_usual", "P/E 9 เท่า", False),
+    ("above_usual", "เป็นหุ้นวัฏจักรที่กำไรสูงกว่าปกติ P/E 6.1 เท่าอาจดูถูกเกินจริง", False),
+])
+def test_a_cyclical_far_from_its_usual_profit_has_to_be_called_one(profit, text, is_asked):
+    found = find_weak_points(text, {"cyclical_business": {"profit_now": profit, "pe_now": 6.1}})
+    assert any("วัฏจักร" in point for point in found) is is_asked

@@ -10,6 +10,8 @@ import type {
   OptionsMaxPainResponseDTO,
 } from '../../api/types'
 import { CompanyProfileCard } from './CompanyProfileCard'
+import { CyclicalNotice } from './CyclicalNotice'
+import { MARGIN_CYCLE_ID, scrollWhenThere } from '../../lib/marginCycle'
 import ScoreRing from './ScoreRing'
 import { sentimentClass } from '../../lib/sentiment'
 import { formatThaiShortDate } from '../../lib/dateFormat'
@@ -370,6 +372,14 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
             </div>
           )}
           {data.company_name && <p className="text-slate-600 font-medium text-sm sm:text-base">{data.company_name}</p>}
+          <CyclicalNotice
+            ticker={data.ticker}
+            market={data.market}
+            onShowPast={() => {
+              handleTabSelect('financials')
+              scrollWhenThere(MARGIN_CYCLE_ID)
+            }}
+          />
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {scorecard?.action_stance && (
               <span className={`px-2.5 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wider ${getStanceBadgeStyle(scorecard.action_stance).bg}`}>

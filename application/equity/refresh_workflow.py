@@ -215,6 +215,9 @@ def _write_narrative(
                 if hasattr(portfolio_context, "model_dump")
                 else portfolio_context
             )
+        cyclical_business = ports.cyclical_business(clean_ticker)
+        if cyclical_business:
+            sanitized_quant["cyclical_business"] = dict(cyclical_business)
         quant_json = json.dumps(sanitized_quant, ensure_ascii=False)
         narrative_json = json.dumps(
             {

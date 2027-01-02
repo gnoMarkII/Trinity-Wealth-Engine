@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover
 
 from application.equity.notebooklm_export_ports import EquityCorpusSnapshot
 from core.equity_analytics.bank_value_text import bank_value_lines
+from core.equity_analytics.cyclical_text import cyclical_text
 from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
@@ -652,6 +653,8 @@ def format_latest_analysis(snapshot: EquityCorpusSnapshot) -> str:
     ])
     _add_guidance(snapshot, guidance_ctx, ccy, lines)
     _add_setup(tactical, pillar4_score, exec_breakdown, ccy, lines)
+    if snapshot.cyclical_business:
+        lines.append(f"- **{cyclical_text(snapshot.cyclical_business)}** (ไม่ได้รวมอยู่ในคะแนนหรือมูลค่าที่ประเมิน)")
     _add_price_targets(snapshot, quant, rev_dcf, dcf_res, tactical, wacc, ccy, lines)
 
     # Deeper Reverse DCF details (MoS, PV breakdown, Exit Multiple, Archetype, Sanity Audit, Sensitivity)

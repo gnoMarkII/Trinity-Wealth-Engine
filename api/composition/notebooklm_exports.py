@@ -103,6 +103,7 @@ def build_equity_notebooklm_export_service(
             catalyst_ledger_provider=_read_catalyst_ledger_snapshot,
             roundtable_sessions_provider=_read_roundtable_sessions_snapshot,
             earnings_call_runs_provider=_read_earnings_call_runs_snapshot,
+            cyclical_business_provider=wiring().get_margin_cycle_service().for_the_text,
         )),
         bundle_builder=EquityExportBundleBuilder(),
         repo=SqliteEquityExportRepositoryAdapter(),

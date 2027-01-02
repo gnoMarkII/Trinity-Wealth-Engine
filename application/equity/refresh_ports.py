@@ -6,7 +6,7 @@ Decouples execute_equity_refresh_workflow from concrete tools, agents, and LLM S
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol, Tuple
+from typing import Any, Callable, Mapping, Optional, Protocol, Tuple
 
 
 class EquityQuantPort(Protocol):
@@ -59,6 +59,10 @@ class EquitySynthesizerPort(Protocol):
         ...
 
 
+# What the text must say about a stock whose profit comes and goes, by ticker. Never raises.
+CyclicalBusiness = Callable[[str], Optional[Mapping[str, Any]]]
+
+
 @dataclass(frozen=True)
 class EquityRefreshPorts:
     """Bundled ports required by execute_equity_refresh_workflow."""
@@ -67,3 +71,4 @@ class EquityRefreshPorts:
     news: EquityNewsPort
     vault: EquityVaultPort
     synthesizer: EquitySynthesizerPort
+    cyclical_business: CyclicalBusiness = lambda ticker: None

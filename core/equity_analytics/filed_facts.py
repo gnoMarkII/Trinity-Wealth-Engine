@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 OPERATING_PROFIT = ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities")
 REVENUE = (
@@ -19,6 +19,8 @@ REVENUE = (
 )
 # Banks and power companies; what they earn from contracts with customers is only a part
 TOTAL_REVENUE = (*REVENUE, "RevenuesNetOfInterestExpense", "RegulatedAndUnregulatedOperatingRevenue")
+GROSS_PROFIT = ("GrossProfit",)
+COST_OF_SALES = ("CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold")
 NET_INCOME = ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent", "ProfitLoss")
 OPERATING_CASH_FLOW = (
     "NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
@@ -30,12 +32,18 @@ BEFORE_TAX = (
     "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
 )
 INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt")
+DEPRECIATION = (
+    "DepreciationDepletionAndAmortization", "DepreciationAmortizationAndAccretionNet", "DepreciationAndAmortization",
+    "DepreciationAmortizationAndOther", "OtherDepreciationAndAmortization", "Depreciation",
+)
 LONG_TERM_DEBT = (
     "LongTermDebtNoncurrent", "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations",
     "LongTermNotesAndLoans", "LongTermNotesPayable", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
 )
 
 YEAR_DAYS = (350, 380)  # 52 or 53 weeks, or a calendar year
+QUARTER_DAYS = (75, 125)  # some companies split the year into 12, 12, 12 and 16 weeks
+NINE_MONTHS_DAYS = (245, 290)
 SAME_DAY = 10  # reports round the end of a period to the month or to the week
 
 
@@ -87,6 +95,28 @@ def latest_filed(amounts: Iterable[FiledAmount]) -> List[FiledAmount]:
         if key not in found or item.filed >= found[key].filed:
             found[key] = item
     return list(found.values())
+
+
+def quarters(amounts: Iterable[FiledAmount]) -> Dict[date, FiledAmount]:
+    """Each quarter of one tag by its last day, with the amount that was filed first and the day of that report. No
+    report gives the last quarter alone: it is the year less the first nine months, or less the three quarters."""
+    first: Dict[Tuple[date, date], FiledAmount] = {}
+    for item in sorted((item for item in amounts if item.start), key=lambda item: item.filed):
+        if not any(_near(item.start, start) and _near(item.end, end) for start, end in first):
+            first[item.start, item.end] = item
+    found = {item.end: item for item in first.values() if QUARTER_DAYS[0] <= item.days <= QUARTER_DAYS[1]}
+    for year in [item for item in first.values() if item.is_year]:
+        if any(_near(year.end, end) for end in found):
+            continue
+        nine = next((
+            item for item in first.values()
+            if _near(item.start, year.start) and NINE_MONTHS_DAYS[0] <= item.days <= NINE_MONTHS_DAYS[1]
+        ), None)
+        parts = [nine] if nine else [item for end, item in found.items() if year.start < item.start + timedelta(SAME_DAY) and end < year.end]
+        if nine or len(parts) == 3:
+            start = max(item.end for item in parts) + timedelta(days=1)
+            found[year.end] = FiledAmount(year.tag, start, year.end, year.amount - sum(item.amount for item in parts), year.filed, year.report)
+    return dict(sorted(found.items()))
 
 
 def last_four_quarters(line: Line, end: date) -> List[FourQuarters]:

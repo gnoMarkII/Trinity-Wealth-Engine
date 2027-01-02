@@ -6388,6 +6388,48 @@
         }
       }
     },
+    "/api/equity/{ticker}/margin-cycle": {
+      "get": {
+        "tags": [
+          "equity"
+        ],
+        "summary": "Get Margin Cycle",
+        "operationId": "get_margin_cycle_api_equity__ticker__margin_cycle_get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarginCycleDTO"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/equity/{ticker}/financials": {
       "get": {
         "tags": [
@@ -20912,6 +20954,47 @@
         ],
         "title": "Body_scan_upload_pdf_endpoint_api_portfolio_wealthx_scan_upload_post"
       },
+      "BookValueDTO": {
+        "properties": {
+          "now": {
+            "type": "number",
+            "title": "Now"
+          },
+          "usual": {
+            "type": "number",
+            "title": "Usual",
+            "description": "The middle one"
+          },
+          "lowest": {
+            "type": "number",
+            "title": "Lowest"
+          },
+          "highest": {
+            "type": "number",
+            "title": "Highest"
+          },
+          "beats_pct": {
+            "type": "number",
+            "title": "Beats Pct",
+            "description": "Percent of the past quarters with a lower one than now"
+          },
+          "since": {
+            "type": "string",
+            "title": "Since"
+          }
+        },
+        "type": "object",
+        "required": [
+          "now",
+          "usual",
+          "lowest",
+          "highest",
+          "beats_pct",
+          "since"
+        ],
+        "title": "BookValueDTO",
+        "description": "Price to book value; each past quarter at the close of the month of its announcement."
+      },
       "BucketAllocationResponseDTO": {
         "properties": {
           "warning": {
@@ -24040,6 +24123,51 @@
           "pillar"
         ],
         "title": "DebatePillarStatusDTO"
+      },
+      "DebtLoadDTO": {
+        "properties": {
+          "net_debt": {
+            "type": "number",
+            "title": "Net Debt",
+            "description": "With every lease; below zero there is more cash than debt"
+          },
+          "years_now": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years Now",
+            "description": "At the profit of the last twelve months"
+          },
+          "years_at_average": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Years At Average",
+            "description": "At the average of five years"
+          },
+          "weakest_profit": {
+            "type": "number",
+            "title": "Weakest Profit",
+            "description": "Of the weakest of those five years"
+          }
+        },
+        "type": "object",
+        "required": [
+          "net_debt",
+          "weakest_profit"
+        ],
+        "title": "DebtLoadDTO",
+        "description": "Net debt in years of profit before interest, taxes and depreciation; null years for a loss."
       },
       "DescribeNetWorthItemDTO": {
         "properties": {
@@ -34802,6 +34930,210 @@
         ],
         "title": "MappingWeightSchema"
       },
+      "MarginCycleDTO": {
+        "properties": {
+          "ticker": {
+            "type": "string",
+            "title": "Ticker"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "not_us",
+              "no_gross_profit",
+              "too_few_quarters"
+            ],
+            "title": "Status"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "gross",
+              "operating"
+            ],
+            "title": "Basis",
+            "description": "Gross margin of each quarter, or for companies without one the operating margin of four quarters"
+          },
+          "margins": {
+            "items": {
+              "$ref": "#/components/schemas/QuarterMarginDTO"
+            },
+            "type": "array",
+            "title": "Margins",
+            "description": "Oldest first"
+          },
+          "beats_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beats Pct",
+            "description": "Percent of the earlier quarters with a lower margin than the newest"
+          },
+          "is_cyclical": {
+            "type": "boolean",
+            "title": "Is Cyclical",
+            "description": "The margin has fallen far at least twice"
+          },
+          "falls": {
+            "items": {
+              "$ref": "#/components/schemas/MarginFallDTO"
+            },
+            "type": "array",
+            "title": "Falls"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/MonthCloseDTO"
+            },
+            "type": "array",
+            "title": "Prices"
+          },
+          "earnings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NormalEarningsDTO"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookValueDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a cyclical company"
+          },
+          "debt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebtLoadDTO"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a cyclical company"
+          },
+          "missing": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "prices",
+                "market_value"
+              ]
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "Sources that did not answer"
+          },
+          "checked_at": {
+            "type": "string",
+            "title": "Checked At"
+          },
+          "is_old": {
+            "type": "boolean",
+            "title": "Is Old",
+            "description": "The source did not answer today, so this is what it said at checked_at"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticker",
+          "status",
+          "basis",
+          "margins",
+          "is_cyclical",
+          "falls",
+          "prices",
+          "missing",
+          "checked_at",
+          "is_old"
+        ],
+        "title": "MarginCycleDTO",
+        "description": "A record of the past, never part of a score or advice."
+      },
+      "MarginFallDTO": {
+        "properties": {
+          "high_end": {
+            "type": "string",
+            "title": "High End"
+          },
+          "high_pct": {
+            "type": "number",
+            "title": "High Pct"
+          },
+          "known_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known On",
+            "description": "The day the highest margin was announced"
+          },
+          "low_end": {
+            "type": "string",
+            "title": "Low End"
+          },
+          "low_pct": {
+            "type": "number",
+            "title": "Low Pct"
+          },
+          "is_over": {
+            "type": "boolean",
+            "title": "Is Over",
+            "description": "Half of the fall has been regained"
+          },
+          "price_after_year_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price After Year Pct",
+            "description": "From the month of the announcement"
+          },
+          "price_lowest_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Lowest Pct",
+            "description": "The lowest month-end close on the way"
+          }
+        },
+        "type": "object",
+        "required": [
+          "high_end",
+          "high_pct",
+          "low_end",
+          "low_pct",
+          "is_over"
+        ],
+        "title": "MarginFallDTO"
+      },
       "MarginMetricItem": {
         "properties": {
           "value_pct": {
@@ -35284,6 +35616,26 @@
         ],
         "title": "MoneyMovesDTO",
         "description": "Dividends by pay date and money paid in or taken out, in THB; not part of any return."
+      },
+      "MonthCloseDTO": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month",
+            "description": "YYYY-MM"
+          },
+          "close": {
+            "type": "number",
+            "title": "Close",
+            "description": "Adjusted for splits, not for dividends"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "close"
+        ],
+        "title": "MonthCloseDTO"
       },
       "MonthReturnDTO": {
         "properties": {
@@ -36220,6 +36572,66 @@
           "canonical_title"
         ],
         "title": "NewsFunnelPendingItemDTO"
+      },
+      "NormalEarningsDTO": {
+        "properties": {
+          "pe_now": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe Now",
+            "description": "On the profit of the last four quarters; null for a loss"
+          },
+          "pe_at_average_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe At Average Profit",
+            "description": "On the average yearly profit of five years"
+          },
+          "pe_at_usual_margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pe At Usual Margin",
+            "description": "On today's revenue at the middle net margin of ten years"
+          },
+          "profit_now": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "above_usual",
+                  "near_usual",
+                  "below_usual",
+                  "loss"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Now",
+            "description": "The last four quarters against both; far means that the two prices differ by half or more"
+          }
+        },
+        "type": "object",
+        "title": "NormalEarningsDTO"
       },
       "NotebookLMAvailableSourceDTO": {
         "properties": {
@@ -42438,6 +42850,30 @@
           "current_value_thb"
         ],
         "title": "QuarantinedHoldingDTO"
+      },
+      "QuarterMarginDTO": {
+        "properties": {
+          "end": {
+            "type": "string",
+            "title": "End"
+          },
+          "pct": {
+            "type": "number",
+            "title": "Pct"
+          },
+          "after_gap": {
+            "type": "boolean",
+            "title": "After Gap",
+            "description": "Quarters before it are missing, so no line leads to it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "end",
+          "pct",
+          "after_gap"
+        ],
+        "title": "QuarterMarginDTO"
       },
       "RecordAnswerRequest": {
         "properties": {

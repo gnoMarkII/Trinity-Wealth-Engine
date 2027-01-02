@@ -35,6 +35,7 @@ def get_arena_service() -> ArenaService:
         after_reports=lambda symbol: wiring().get_event_study_service().run_event_study(symbol, "earnings", horizons=[5]),
         talked_about=lambda: wiring().get_stock_buzz_service().current()["stocks"],
         revenue=wiring().get_revenue_parts().of,
+        cyclical=wiring().get_margin_cycle_service().for_the_text,
     )
     return ArenaService(
         store=store,

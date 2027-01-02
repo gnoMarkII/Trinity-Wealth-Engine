@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.equity_analytics.advantage import YearOfAccounts
-from tools.market.adapters.yearly_accounts_adapter import YearlyAccounts, accounts_of, facts_from_sec
+from tools.market.adapters.yearly_accounts_adapter import YearlyAccounts, accounts_of, download_facts, facts_from_sec
 from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
 
 
@@ -222,3 +222,16 @@ def test_the_newest_report_and_the_day_it_came():
     assert (filed.newest_period_end, filed.newest_filed_on) == (date(2026, 9, 30), date(2026, 11, 1))
     nothing = YearlyAccounts(lambda symbol: {}).filed("FUND")
     assert (nothing.newest_period_end, nothing.newest_filed_on) == (None, None)
+
+
+def test_a_company_that_got_another_number_keeps_its_past(monkeypatch):
+    import edgar
+    from edgar.entity import entity_facts
+
+    def filed(*values):
+        return {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [{"val": value} for value in values]}}}}}
+
+    monkeypatch.setattr(EdgarSubclient, "init_identity", lambda self: True)
+    monkeypatch.setattr(edgar, "Company", lambda number: SimpleNamespace(not_found=False, cik=number))
+    monkeypatch.setattr(entity_facts, "download_company_facts_from_sec", lambda number: {2115436: filed(3), 34088: filed(1, 2)}[number])
+    assert download_facts("XOM") == {"us-gaap": {"Revenues": {"units": {"USD": [{"val": 3}, {"val": 1}, {"val": 2}]}}}}

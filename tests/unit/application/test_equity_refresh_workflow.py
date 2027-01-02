@@ -1,4 +1,8 @@
+from dataclasses import replace
+import json
 from unittest.mock import MagicMock
+
+import pytest
 
 from agents.pipelines.equity_refresh_adapter import DefaultEquitySynthesizerAdapter
 from application.equity.refresh_ports import EquityRefreshPorts
@@ -156,3 +160,19 @@ def test_equity_refresh_workflow_quant_failure_yields_error():
 
     assert status == "error"
     assert "DATA_PROVIDER_UNAVAILABLE" in error_msg
+
+
+@pytest.mark.parametrize("cyclical", [{"profit_now": "above_usual", "pe_now": 6.1}, None])
+def test_the_ai_is_told_that_a_stock_is_cyclical_and_the_figures_stay_as_they_are(cyclical):
+    signals = _make_mock_signals()
+    ports = replace(
+        _build_ports(quant_output=signals.model_dump_json(), narrative=MagicMock(narrative_analysis="ข้อความ", base_case_summary="สรุป")),
+        cyclical_business=lambda ticker: cyclical if ticker == "FTNT" else None,
+    )
+    status, _ = execute_equity_refresh_workflow(
+        EquityRefreshPayload(ticker="FTNT", market="US", save_to_vault=True, narrative_requested=True), MagicMock(), job_id="job-123", ports=ports,
+    )
+    told = json.loads(ports.synthesizer.synthesize_narrative.call_args.kwargs["quant_json"])
+    saved = ports.vault.write_sidecar.call_args[0][0]
+    assert status == "done" and told.get("cyclical_business") == cyclical
+    assert "cyclical_business" not in saved.model_dump_json()

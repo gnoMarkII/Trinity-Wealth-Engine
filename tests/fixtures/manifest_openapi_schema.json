@@ -1036,6 +1036,31 @@
         ]
       }
     },
+    "/api/equity/{ticker}/margin-cycle": {
+      "get": {
+        "operationId": "get_margin_cycle_api_equity__ticker__margin_cycle_get",
+        "tags": [
+          "equity"
+        ],
+        "summary": "Get Margin Cycle",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ticker"
+            }
+          }
+        ],
+        "has_request_body": false,
+        "responses": [
+          "200",
+          "422"
+        ]
+      }
+    },
     "/api/equity/{ticker}/news": {
       "get": {
         "operationId": "get_equity_news_api_equity__ticker__news_get",

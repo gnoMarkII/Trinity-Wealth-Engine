@@ -14,6 +14,7 @@ from api.db.adapters import (
 from application.earnings_call.bootstrap import build_earnings_call_service
 from application.earnings_call.service import EarningsCallApplicationService
 from application.equity.company_profile_service import CompanyProfileService
+from application.equity.margin_cycle_service import MarginCycleService
 from application.equity.query_service import EquityResearchQueryService
 from application.equity.screener_follow_up import ScreenerFollowUpService
 from application.equity.screener_service import EquityScreenerService
@@ -83,6 +84,22 @@ def get_company_profile_service() -> CompanyProfileService:
         store=FileCompanyProfileStore(Path(__file__).resolve().parents[2] / "data" / "cache" / "company_profiles"),
         clock=lambda: datetime.now(timezone.utc),
         sector_rank=lambda symbol: wiring().get_equity_screener_service().sector_rank(symbol),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_margin_cycle_service() -> MarginCycleService:
+    """One per process, so a page opened twice reads its sources once."""
+    from datetime import datetime, timezone
+
+    from tools.market.adapters.company_profile_adapter import FileCompanyProfileStore
+    from tools.market.adapters.quarterly_margins_adapter import MarginCycleSource
+
+    return MarginCycleService(
+        resolver=MarketAssetResolverAdapter(),
+        source=MarginCycleSource(),
+        store=FileCompanyProfileStore(Path(__file__).resolve().parents[2] / "data" / "cache" / "margin_cycles"),
+        clock=lambda: datetime.now(timezone.utc),
     )
 
 

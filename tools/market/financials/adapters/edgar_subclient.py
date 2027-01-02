@@ -27,6 +27,16 @@ _RECENT_DAYS = 6 * 366
 _ANNUAL_REPORTS = 5
 
 
+# Companies that now file under another number, the newest first. Each has been checked: the reports under both give the
+# same amounts for the periods that they share. The library knows only the first number that a ticker had.
+_NUMBERS = {"XOM": (2115436, 34088), "XPRO": (2126198, 1575828), "CLBK": (2115119, 1723596)}
+
+
+def sec_numbers(symbol: str) -> tuple[int | str, ...]:
+    """What to ask the SEC's library for: every number of the company, or its ticker."""
+    return _NUMBERS.get(symbol.upper(), (symbol.replace(".", "-"),))
+
+
 def is_earnings_release(filing: Any) -> bool:
     """Tell whether an 8-K reports results (Item 2.02). One without item data is kept."""
     items = getattr(filing, "items", None)
@@ -186,22 +196,23 @@ class EdgarSubclient:
 
         try:
             if self._company_factory:
-                company = self._company_factory(ticker)
+                companies = [self._company_factory(ticker)]
             else:
                 from edgar import Company
-                company = Company(ticker)
+                companies = [Company(number) for number in sec_numbers(ticker)]
 
-            bring_back_older = None if self._company_factory else list_recent_filings_only(company)
-            filings_10k_raw = company.get_filings(form=["10-K", "10-K/A"])
-            if bring_back_older and sum(f.form == "10-K" for f in filings_10k_raw or []) < _ANNUAL_REPORTS:
-                bring_back_older()
-                filings_10k_raw = company.get_filings(form=["10-K", "10-K/A"])
-            filings_10q_raw = company.get_filings(form=["10-Q", "10-Q/A"])
-            filings_8k_raw = company.get_filings(form=["8-K", "8-K/A"])
+            bring_back_older = [] if self._company_factory else [b for b in map(list_recent_filings_only, companies) if b]
 
-            filings_10k = list(filings_10k_raw) if filings_10k_raw else []
-            filings_10q = list(filings_10q_raw) if filings_10q_raw else []
-            filings_8k = [f for f in filings_8k_raw or [] if is_earnings_release(f)]
+            def filed(form: str) -> list[Any]:
+                return [filing for company in companies for filing in company.get_filings(form=[form, f"{form}/A"]) or []]
+
+            filings_10k = filed("10-K")
+            if bring_back_older and sum(f.form == "10-K" for f in filings_10k) < _ANNUAL_REPORTS:
+                for bring_back in bring_back_older:
+                    bring_back()
+                filings_10k = filed("10-K")
+            filings_10q = filed("10-Q")
+            filings_8k = [f for f in filed("8-K") if is_earnings_release(f)]
             report("equity.financials_sec", Outcome.OK, ticker)
 
             return filings_10k, filings_10q, filings_8k

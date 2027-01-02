@@ -20,6 +20,7 @@ from core.arena.headlines import worth_reading
 from core.equity_analytics.analysis_view import view_of
 from core.equity_analytics.bank_value_text import VALUES_DISAGREE
 from core.equity_analytics.canary_guard import scan_untrusted_text
+from core.equity_analytics.cyclical_text import ABOVE_USUAL, cyclical_text
 from core.market_calendar import BANGKOK_TZ
 from schemas.micro_quant_schemas import (
     DCFResult, HistoricalFinancialItem, InsiderConviction, QuantSignals, ReverseDCFResult, SmartMoneyFlags,
@@ -222,6 +223,7 @@ class ArenaResearch:
         talked_about: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
         results: Callable[[str], Any] = lambda symbol: fetch_earnings_dates(symbol.replace(".", "-"), "America/New_York"),
         revenue: Callable[[Sequence[str]], Mapping[str, Tuple[Mapping[str, Decimal], str]]] = lambda symbols: {},
+        cyclical: Callable[[str], Optional[Mapping[str, Any]]] = lambda symbol: None,
         profile: Callable[[str], Mapping[str, Any]] = lambda symbol: get_company_info(symbol.replace(".", "-")),
         signals: Callable[[str], str] = lambda symbol: compute_equity_quant_signals.func(symbol, "US"),  # type: ignore[attr-defined]
     ) -> None:
@@ -232,6 +234,7 @@ class ArenaResearch:
         self._talked_about = talked_about
         self._results = results
         self._revenue = revenue
+        self._cyclical = cyclical
         self._profile = profile
         self._signals = signals
 
@@ -253,9 +256,19 @@ class ArenaResearch:
         except Exception as exc:
             log.warning("[ARENA RESEARCH] | revenue parts | not available: %s", type(exc).__name__)
             parts = {}
+        # Last, because it reads the profile that is kept by now
+        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="arena-cycles") as pool:
+            for symbol, warning in zip(list(found), list(pool.map(self._looks_too_cheap, found))):
+                if warning:
+                    found[symbol] = replace(found[symbol], warnings=[*found[symbol].warnings, warning])
         return {
             s: replace(r, revenue_parts=parts[s][0], revenue_year=parts[s][1]) if s in parts else r for s, r in found.items()
         }
+
+    def _looks_too_cheap(self, symbol: str) -> Optional[str]:
+        """Only where the profit is above its usual one. Below it the P/E is high, which tempts nobody."""
+        facts = self._cyclical(symbol)
+        return cyclical_text(facts) if facts and facts.get("profit_now") == ABOVE_USUAL else None
 
     def _one(self, symbol: str) -> Optional[Research]:
         try:

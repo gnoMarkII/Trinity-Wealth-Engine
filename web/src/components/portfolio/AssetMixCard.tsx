@@ -10,6 +10,7 @@ import { BoxKey, Legend } from '../charts/Legend'
 import TimePlot from '../charts/TimePlot'
 import { TreemapChart, type TreemapItem } from '../charts/TreemapChart'
 import ViewSwitch from '../ui/ViewSwitch'
+import CyclicalHoldings from './CyclicalHoldings'
 
 const VIEWS = [
   { key: 'now', label: 'ตอนนี้' },
@@ -152,7 +153,10 @@ export default function AssetMixCard({ portfolioId, holdings }: Props) {
         <ViewSwitch label="ช่วงเวลาของสัดส่วน" options={VIEWS} value={view} onChange={setView} />
       </div>
       {view === 'now' ? (
-        <TreemapChart items={items} />
+        <>
+          <TreemapChart items={items} />
+          <CyclicalHoldings holdings={holdings} />
+        </>
       ) : rows ? (
         <MixHistory rows={rows} />
       ) : (

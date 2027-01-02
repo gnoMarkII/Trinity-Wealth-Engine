@@ -12,7 +12,7 @@ from core.equity_analytics.filed_facts import (
     last_four_quarters, latest_filed, read_amounts,
 )
 from core.equity_analytics.second_source import FiledFigures
-from tools.market.financials.adapters.edgar_subclient import EdgarSubclient
+from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, sec_numbers
 
 FORMS = ("10-K", "20-F", "40-F")
 # For companies that leave the lines above out. What was paid in a year is close to what it cost.
@@ -196,13 +196,28 @@ def download_facts(symbol: str) -> Mapping[str, Facts]:
     from edgar import Company
     from edgar.entity.entity_facts import CompanyFactsNotFoundError, download_company_facts_from_sec
 
-    company = Company(symbol.replace(".", "-"))
-    if company.not_found:
-        return {}
-    try:
-        return download_company_facts_from_sec(company.cik).get("facts") or {}
-    except CompanyFactsNotFoundError:
-        return {}
+    found: List[Mapping[str, Facts]] = []
+    for number in sec_numbers(symbol):
+        company = Company(number)
+        if company.not_found:
+            continue
+        try:
+            found.append(download_company_facts_from_sec(company.cik).get("facts") or {})
+        except CompanyFactsNotFoundError:
+            continue
+    return found[0] if len(found) == 1 else _joined(found)
+
+
+def _joined(parts: Sequence[Mapping[str, Facts]]) -> Dict[str, Facts]:
+    """The figures of one company that it filed under several numbers."""
+    joined: Dict[str, Dict[str, Any]] = {}
+    for facts in parts:
+        for standard, lines in facts.items():
+            for tag, line in lines.items():
+                units = joined.setdefault(standard, {}).setdefault(tag, {"units": {}})["units"]
+                for unit, entries in line.get("units", {}).items():
+                    units[unit] = [*units.get(unit, ()), *entries]
+    return joined
 
 
 @watched("equity.yearly_accounts", "symbol")

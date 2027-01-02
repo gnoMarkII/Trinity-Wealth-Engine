@@ -22,6 +22,7 @@ from application.roundtable.context_macro import (
     _compute_macro_drift_warning,
 )
 from core.equity_analytics.bank_value_text import bank_value_lines
+from core.equity_analytics.cyclical_text import cyclical_text
 from core.equity_analytics.earnings_bridge import eps_beats
 from core.equity_analytics.f_score import f_score_text
 from core.equity_analytics.net_position import net_position
@@ -375,6 +376,11 @@ def _margin(signals: Fields, name: str) -> Tuple[Optional[Any], str]:
     return item.get("value_pct"), item.get("period_end", "")
 
 
+_CYCLICAL_FACTS = (
+    "times_margin_fell_hard", "pe_if_profit_were_average", "pe_if_margin_were_usual", "price_to_book_now", "price_to_book_usual",
+)
+
+
 def _extract_numeric_facts_and_flags(
     equity_data: Dict[str, Any],
     anchor: Optional[InstrumentIdentityAnchor],
@@ -488,6 +494,9 @@ def _extract_numeric_facts_and_flags(
             ("risk_free_rate_pct", dcf.get("risk_free_rate_pct")),
             ("erp_pct", dcf.get("erp_pct")),
         ]
+        cyclical = equity_data.get("cyclical_business")
+        if isinstance(cyclical, dict):
+            extracted_map.extend((name, cyclical.get(name)) for name in _CYCLICAL_FACTS)
         if rdcf.get("alternative_valuation_model"):
             extracted_map.append(("alternative_valuation_model", rdcf.get("alternative_valuation_model")))
             extracted_map.append(("alternative_target_price_12m", rdcf.get("alternative_target_price_12m")))
@@ -1195,6 +1204,12 @@ def _add_margin_basis(qs: Fields, rdcf: Fields, tight: bool, val_lines: List[str
             val_lines.append(f"  * Archetype Rationale: {_clip(arch_rationale, 500)}")
 
 
+def _add_cyclical(detail: Dict[str, Any], val_lines: List[str]) -> None:
+    facts = detail.get("cyclical_business")
+    if isinstance(facts, dict) and facts:
+        val_lines.append(f"- {cyclical_text(facts)} (ไม่ได้รวมอยู่ในคะแนนหรือมูลค่าที่ประเมิน)")
+
+
 def _add_analyst_view(
     analyst_context: Optional[Dict[str, Any]], now_date_iso: str, tight: bool, val_lines: List[str],
 ) -> None:
@@ -1244,7 +1259,7 @@ def _add_analyst_view(
 
 
 def _valuation_section(
-    analyst_context: Optional[Dict[str, Any]], now_date_iso: str, qs: Fields, dcf: Fields, rdcf: Fields,
+    detail: Dict[str, Any], analyst_context: Optional[Dict[str, Any]], now_date_iso: str, qs: Fields, dcf: Fields, rdcf: Fields,
     money_prefix: str, money_suffix: str, tight: bool,
 ) -> List[str]:
     val_lines: List[str] = ["<!-- SEC:VALUATION -->"]
@@ -1252,6 +1267,7 @@ def _valuation_section(
     _add_reverse_dcf(qs, rdcf, money_prefix, money_suffix, tight, val_lines)
     _add_capital_costs(dcf, rdcf, money_prefix, money_suffix, val_lines)
     _add_margin_basis(qs, rdcf, tight, val_lines)
+    _add_cyclical(detail, val_lines)
     if qs.get("pe_ratio") is not None or qs.get("pe_vs_peer_avg_pct") is not None or qs.get("price_percentile_5y") is not None:
         rel_parts: List[str] = []
         if qs.get("pe_ratio") is not None:
@@ -1858,7 +1874,7 @@ def _build_curated_equity_brief(
     )
 
     # 2. VALUATION
-    val_lines = _valuation_section(analyst_context, now_date_iso, qs, dcf, rdcf, money_prefix, money_suffix, tight)
+    val_lines = _valuation_section(detail, analyst_context, now_date_iso, qs, dcf, rdcf, money_prefix, money_suffix, tight)
 
     # 3. QUALITY
     qual_lines = _quality_section(

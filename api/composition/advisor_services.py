@@ -92,9 +92,11 @@ def _create_roundtable_service(current_key: tuple[str, str]):
 
     def _equity_detail_reader(ticker: str) -> Optional[Dict[str, Any]]:
         try:
-            return wiring().get_equity_query_service().get_detail(ticker)
+            detail = wiring().get_equity_query_service().get_detail(ticker)
         except Exception:
             return None
+        cyclical = wiring().get_margin_cycle_service().for_the_text(ticker) if detail else None
+        return {**detail, "cyclical_business": cyclical} if detail and cyclical else detail
 
     def _equity_news_reader(ticker: str) -> Optional[Dict[str, Any]]:
         try:

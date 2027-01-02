@@ -14,7 +14,7 @@ from core.equity_analytics.income_flow import BANK_REVENUE, REVENUE as FLOW_REVE
 from core.equity_analytics.revenue_parts import RevenueFact, revenue_parts
 from core.data_health import Outcome, report
 from core.equity_analytics.canary_guard import scan_untrusted_text
-from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, list_recent_filings_only
+from tools.market.financials.adapters.edgar_subclient import EdgarSubclient, list_recent_filings_only, sec_numbers
 
 log = logging.getLogger(__name__)
 
@@ -227,9 +227,11 @@ def read_report(symbol: str) -> YearlyReport:
         raise RuntimeError("no SEC identity")
     from edgar import Company
 
-    company = Company(symbol.replace(".", "-"))
-    list_recent_filings_only(company)
-    filing = company.get_filings(form=FORMS, amendments=False).latest(1)
+    filing = None
+    for number in sec_numbers(symbol):  # a new number has no yearly report at first
+        company = Company(number)
+        list_recent_filings_only(company)
+        filing = filing or company.get_filings(form=FORMS, amendments=False).latest(1)
     report = filing.xbrl() if filing is not None else None
     if report is None:
         return YearlyReport(*NOTHING)

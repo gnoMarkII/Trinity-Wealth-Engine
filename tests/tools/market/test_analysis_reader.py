@@ -141,6 +141,6 @@ def test_the_text_checker_asks_only_for_names_the_ai_was_given():
             asked |= {arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value}
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_Label":
             asked |= {key.value for key in ast.walk(node.args[2]) if isinstance(key, ast.Constant)}
-    # The payload names cash less debt by its side, and adds the holding
-    given = _names(MicroQuantOutput, set()) | _names(PortfolioHoldingContext, set()) | {"net_cash", "net_debt"}
+    # The payload names cash less debt by its side, and adds the holding and what a cyclical business needs
+    given = _names(MicroQuantOutput, set()) | _names(PortfolioHoldingContext, set()) | {"net_cash", "net_debt", "cyclical_business", "profit_now"}
     assert len(asked) > 20 and asked - given == set()

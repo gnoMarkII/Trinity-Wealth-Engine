@@ -13,6 +13,7 @@ vi.mock('../../api/client', async (importOriginal) => {
       ...actual.api,
       getEarningsCalls: vi.fn().mockResolvedValue({ items: [] }),
       getCompanyProfile: vi.fn(() => Promise.resolve({ ticker: 'AAPL', industry: '', summary_th: 'ขายของทดสอบ', business: '', revenue_year: null, revenue_parts: [], missing: [], checked_at: '' })),
+      getMarginCycle: vi.fn().mockResolvedValue(null),
       getLatestEquityNotebookLMExport: vi.fn().mockResolvedValue(null),
       getVariantPerception: vi.fn().mockResolvedValue(null),
       getPositionReview: vi.fn().mockResolvedValue(null),
@@ -59,6 +60,17 @@ describe('EquityDetail', () => {
   it('renders error state with custom message', () => {
     render(<EquityDetail status="error" errorMessage="Network Error" />)
     expect(screen.getByText('Network Error')).toBeInTheDocument()
+  })
+
+  it('warns about a cyclical stock under its name and leads to its past', async () => {
+    vi.mocked(api.getMarginCycle).mockResolvedValue({
+      ticker: 'AAPL', status: 'no_gross_profit', basis: 'gross', beats_pct: null, is_cyclical: true, missing: [], checked_at: '', is_old: false, margins: [], prices: [], falls: [],
+      earnings: { pe_now: 6, pe_at_average_profit: 20, pe_at_usual_margin: 30, profit_now: 'above_usual' },
+    })
+    render(<EquityDetail status="success" data={mockEquityDetailAAPL} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'ดูรอบที่ผ่านมา' }))
+    expect(await screen.findByRole('region', { name: 'รอบของอัตรากำไร' })).toBeInTheDocument()
+    vi.mocked(api.getMarginCycle).mockResolvedValue(null as never)
   })
 
   it('renders detail view successfully', () => {

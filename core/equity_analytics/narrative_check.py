@@ -176,6 +176,8 @@ def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
         )
     if _section(figures, "reverse_dcf_result").get("intrinsic_value_at_peak_margin") is not None and not _CYCLE.search(text):
         found.append("ไม่ได้บอกว่าอัตรากำไรตอนนี้อยู่ช่วงสูงสุดของวัฏจักร และระบบใช้ค่ากลางของรอบคิดมูลค่า ให้เพิ่มเข้าไป")
+    if _section(figures, "cyclical_business").get("profit_now") in ("above_usual", "below_usual") and not _CYCLE.search(text):
+        found.append("ไม่ได้บอกว่าเป็นหุ้นวัฏจักรและกำไรตอนนี้ต่างจากระดับปกติมาก จึงใช้ P/E ตอนนี้ตัดสินว่าถูกหรือแพงไม่ได้ ให้เพิ่มเข้าไป")
     tactical = _section(figures, "tactical_setup")
     if tactical.get("pullback_entry_status") == "below_stop" and not _BELOW_ALREADY.search(text):
         stop, price = (_decimal(tactical.get(key)) for key in ("invalidation_stop_loss", "current_price"))

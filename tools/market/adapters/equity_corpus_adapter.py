@@ -310,6 +310,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         catalyst_ledger_provider: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
         roundtable_sessions_provider: Optional[Callable[[str], List[Dict[str, Any]]]] = None,
         earnings_call_runs_provider: Optional[Callable[[str], List[Dict[str, Any]]]] = None,
+        cyclical_business_provider: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
     ) -> None:
         self._vault_adapter = query_adapter or EquityVaultQueryAdapter(vault_path=vault_path, v2_only=True)
         self._vault_path = self._vault_adapter.vault_path
@@ -320,6 +321,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         self._thesis_exceptions_provider = thesis_exceptions_provider
         self._position_review_provider = position_review_provider
         self._promise_scores_provider = promise_scores_provider
+        self._cyclical_business_provider = cyclical_business_provider
         self._analyst_context_provider = analyst_context_provider
         self._insider_db_provider = insider_db_provider
         self._financials_provider = financials_provider
@@ -1121,6 +1123,9 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
         )
         if promise_scores is None:
             promise_scores = self._load_local_promise_scores(clean_ticker)
+        cyclical_business = self._call_provider(
+            self._cyclical_business_provider, clean_ticker, warnings, "profit cycle"
+        )
 
         # 10. OHLCV Market Summary
         ohlcv_summary = self._read_price_summary(clean_ticker, clean_market, warnings, analysis)
@@ -1157,6 +1162,7 @@ class EquityCorpusAdapter(EquityCorpusReaderPort):
             thesis_pending_exceptions=thesis_pending_exceptions or [],
             position_review=position_review,
             promise_scores=promise_scores,
+            cyclical_business=cyclical_business,
             put_call_ratios=put_call_ratios,
             finra_shortvol=finra_shortvol,
             **wider,

@@ -4,6 +4,8 @@ import { FinancialsTab } from './FinancialsTab'
 import { api } from '../../api/client'
 import type { FinancialStatementsDTO } from '../../api/types'
 
+vi.mock('./MarginCycle', () => ({ MarginCycle: ({ ticker }: { ticker: string }) => <div>margins of {ticker}</div> }))
+
 vi.mock('../../api/client', () => ({
   api: {
     getEquityFinancials: vi.fn(),

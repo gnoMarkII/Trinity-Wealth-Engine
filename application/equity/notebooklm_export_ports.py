@@ -48,6 +48,7 @@ class EquityCorpusSnapshot:
     thesis_pending_exceptions: List[Dict[str, Any]] = field(default_factory=list)
     position_review: Optional[Dict[str, Any]] = None
     promise_scores: Optional[Dict[str, Any]] = None
+    cyclical_business: Optional[Dict[str, Any]] = None
     put_call_ratios: Optional[Dict[str, Any]] = None
     portfolio_overview: Optional[Dict[str, Any]] = None
     investor_essence_context: Optional[Dict[str, Any]] = None
