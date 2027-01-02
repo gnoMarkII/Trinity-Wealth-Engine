@@ -12,6 +12,7 @@ from core.tool_harness import (
     ToolGroupSpec,
     wrap_tools_with_harness,
 )
+from tools.hermes_bridge.answers import ANSWER_CHARS
 from tools.hermes_bridge.sandbox_adapter import SandboxAdapter
 from tools.hermes_bridge.todo_store import ACTIVE_ADVISOR_SESSION_ID, ADVISOR_TODO_STORE
 from tools.market.ticker_resolver import resolve_equity_ticker
@@ -1123,8 +1124,8 @@ def get_wrapped_trinity_tools():
     raw_tools = TRINITY_TOOL_REGISTRY.all_tools()
     wrapped = []
     for raw in raw_tools:
-        # A vault search returns five notes of up to about 2,600 characters; at 4,000 the model saw two of them.
-        limit = 14_000 if raw is search_knowledge_vault else 4000
+        # A vault search returns five notes of up to about 2,600 characters.
+        limit = 14_000 if raw is search_knowledge_vault else ANSWER_CHARS
         wrapped += wrap_tools_with_harness([raw], max_output_chars=limit)
     return wrapped
 

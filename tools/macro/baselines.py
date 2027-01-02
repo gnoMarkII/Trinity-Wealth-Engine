@@ -14,9 +14,9 @@ import os
 
 log = logging.getLogger(__name__)
 
-def _get_baselines_dir() -> Path:
+def _get_macro_dir() -> Path:
     vault_path = os.getenv("OBSIDIAN_VAULT_PATH", str(Path(__file__).resolve().parents[2] / "memories"))
-    return Path(vault_path) / "30_Knowledge_Base" / "Macroeconomics" / "Baselines"
+    return Path(vault_path) / "30_Knowledge_Base" / "Macroeconomics"
 
 @tool
 def get_macro_baselines() -> str:
@@ -49,10 +49,15 @@ def get_macro_baselines() -> str:
         return f"Error: ไม่สามารถดึงข้อมูล Baseline ได้ ({str(e)})"
 
 
+def _short(theme: Dict[str, Any]) -> Dict[str, Any]:
+    told = ("category", "theme_title", "deduplicated_summary", "asset_impacts", "market_impact_score")
+    return {name: theme[name] for name in told if name in theme}
+
+
 def _get_snapshot(target_date: datetime) -> Dict[str, Any]:
-    baselines_dir = _get_baselines_dir()
-    files = list(baselines_dir.glob("*.md"))
-    
+    # The note writer files each note by its month, so the folder is not known beforehand.
+    files = _get_macro_dir().rglob("Macro_Baseline_*.md")
+
     closest_file = None
     min_diff = timedelta(days=999)
     for f in files:
@@ -75,8 +80,8 @@ def _get_snapshot(target_date: datetime) -> Dict[str, Any]:
             if data and isinstance(data, dict):
                 return {
                     "date": data.get("evaluated_at", "Unknown"),
-                    "dominant_themes": data.get("dominant_themes", []),
-                    "market_sentiment": data.get("market_sentiment", "neutral")
+                    "dominant_themes": [_short(theme) for theme in data.get("dominant_themes", [])],
+                    "market_sentiment": data.get("market_sentiment"),
                 }
             else:
                 log.error(f"No JSON found in {closest_file}")
@@ -86,15 +91,14 @@ def _get_snapshot(target_date: datetime) -> Dict[str, Any]:
     return {
         "date": target_date.strftime("%Y-%m-%d"),
         "dominant_themes": [],
-        "market_sentiment": "neutral",
+        "market_sentiment": None,
         "note": "No historical baseline found for this period."
     }
 
 def save_macro_baseline(data: Dict[str, Any], *, note_writer: KnowledgeNoteWritePort | None = None) -> None:
     """บันทึกข้อมูล NarrativeContext เป็น Baseline สำหรับการเปรียบเทียบในอนาคต"""
     try:
-        baselines_dir = _get_baselines_dir()
-        note_writer = note_writer or current_note_writer(baselines_dir.parents[2])
+        note_writer = note_writer or current_note_writer(_get_macro_dir().parents[1])
         # The shared writer owns directory creation and maintenance-lease fencing.
             
         evaluated_at_str = data.get("evaluated_at", datetime.now(timezone.utc).isoformat())
@@ -104,7 +108,7 @@ def save_macro_baseline(data: Dict[str, Any], *, note_writer: KnowledgeNoteWrite
         except ValueError:
             evaluated_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
             
-        file_path = baselines_dir / f"Macro_Baseline_{evaluated_date}.md"
+        filename = f"Macro_Baseline_{evaluated_date}.md"
         
         json_content = json.dumps(data, ensure_ascii=False, indent=2)
         
@@ -133,9 +137,9 @@ tags: [macro, baseline]
                 "document_role": "baseline",
             },
             body=markdown_content.split("---", 2)[-1].strip(),
-            filename=file_path.name,
+            filename=filename,
         )
             
-        log.info(f"Successfully saved macro baseline to {file_path}")
+        log.info(f"Successfully saved macro baseline as {filename}")
     except Exception as e:
         log.error(f"Failed to save macro baseline: {e}")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from core.equity_analytics.ai_figures import is_possible
 from core.equity_analytics.analysis_view import view_of
 from schemas.micro_quant_schemas import DCFResult, DCFScenario, QuantSignals, ReverseDCFResult
 
@@ -51,5 +52,14 @@ def summarize_signals(signals: QuantSignals) -> Dict[str, Any]:
         "action_stance": view.action_stance,
         "core_conviction_score": float(view.core_conviction) if view.core_conviction is not None else None,
         "verdict": verdicts[0] if verdicts else None,
+        "recent_revenue_growth_yoy_pct": signals.recent_revenue_growth_yoy_pct,
+        "recent_net_income_growth_yoy_pct": signals.recent_net_income_growth_yoy_pct,
+        "value_score": signals.value_score,
+        "quality_score": signals.quality_score,
+        "growth_score": signals.growth_score,
+        "momentum_score": signals.momentum_score,
+        "beta": signals.beta,
+        "volatility_pct": signals.volatility_pct,
+        "mdd_pct": signals.mdd_pct,
     }
-    return {name: value for name, value in found.items() if value is not None}
+    return {name: value for name, value in found.items() if value is not None and is_possible(name, value)}

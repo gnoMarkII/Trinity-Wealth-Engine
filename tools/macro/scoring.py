@@ -143,7 +143,8 @@ def _pillars_from_observables(region: str, find_metric: Callable[..., dict | Non
             # "Debt to GDP" is a fiscal ratio, never a growth reading.
             gdp=find_metric("real gdp") or find_metric("gdp", exclude=("debt",)),
             mpi=find_metric("manufacturing production") or find_metric("mpi") or find_metric("indpro"),
-            cpi=find_metric("cpi"),
+            # The headline figure, whichever of the two comes first in the list.
+            cpi=find_metric("cpi", exclude=("core",)),
             policy_rate=find_metric("policy rate") or find_metric("policy_rate") or find_metric("repo rate"),
         )
     return general_pillars(

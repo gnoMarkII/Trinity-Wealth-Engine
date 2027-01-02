@@ -2,6 +2,7 @@ import json
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from tools.macro.news_radar import generate_news_radar_daily
+from agents.pipelines.macro_ai_input import macro_figures_for_ai
 from tools.macro.baselines import get_macro_baselines
 from tools.macro.content_references import news_references_from_radar, recent_youtube_references
 from core.logger import get_logger
@@ -55,7 +56,7 @@ def create_macro_economist(model: BaseChatModel):
         quant_score = input_dict.get("quant_score") or {}
         sector_context = input_dict.get("sector_rotation_context")
         sector_context_status = input_dict.get("sector_context_status")
-        quant_context = json.dumps(quant_score, ensure_ascii=False) if quant_score else "Unavailable"
+        quant_context = json.dumps(macro_figures_for_ai(quant_score), ensure_ascii=False) if quant_score else "Unavailable"
         sector_text = json.dumps(
             {"status": sector_context_status or {"status": "unavailable", "reason": "no_sector_context"},
              "snapshot_facts": sector_context},

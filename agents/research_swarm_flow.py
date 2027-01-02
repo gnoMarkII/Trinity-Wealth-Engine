@@ -49,6 +49,7 @@ from agents.pipelines.archivist_helpers import (
     build_archivist_task_instruction,
     resolve_archivist_verification_spec,
 )
+from agents.pipelines.macro_ai_input import macro_figures_for_ai
 from agents.pipelines.macro_helpers import (
     build_economist_fallback_dict,
     canonicalize_macro_report_direction,
@@ -768,7 +769,7 @@ def strategic_allocator_node(state: AgentState) -> Command[Literal["post_macro_i
             evaluated_date,
         ) = prepare_allocator_quant_payload(state)
 
-        quant_json = json.dumps(allocator_quant_data, ensure_ascii=False)
+        quant_json = json.dumps(macro_figures_for_ai(allocator_quant_data), ensure_ascii=False)
         narrative_json = json.dumps(state.get("narrative_context", {}), ensure_ascii=False)
 
         direction = invoke_strategic_allocator(

@@ -344,7 +344,7 @@ def test_vault_search_results_are_not_cut_before_the_last_note(monkeypatch):
 
     found = "\n".join(f"--- note {i} ---\n" + "x" * 2600 for i in range(1, 6))
     monkeypatch.setattr(server, "_search_vault_provider", lambda query: found)
-    monkeypatch.setattr(server, "_macro_provider", lambda: "y" * 9000)
+    monkeypatch.setattr(server, "_macro_provider", lambda: "y" * 13_000)
     tools = {tool.name: tool for tool in server.get_wrapped_trinity_tools()}
 
     assert tools["search_knowledge_vault"].invoke({"query": "q"}) == found
@@ -415,6 +415,8 @@ def test_no_data_failure_reads_as_an_answer(monkeypatch):
 def test_missing_stock_data_is_said_plainly(monkeypatch):
     from types import SimpleNamespace as NS
 
+    from tests.analyses import raw_signals
+
     import api.dependencies as deps
 
     get_manager_chat_service()
@@ -422,12 +424,14 @@ def test_missing_stock_data_is_said_plainly(monkeypatch):
     def broken():
         raise RuntimeError("vault offline")
 
-    query = NS(list_latest=lambda: [], get_detail=lambda t: {"ticker": t, "composite_score": 70} if t == "NVDA" else None)
+    saved = {"NVDA": {"ticker": "NVDA", "composite_score": 70, "quant_signals": raw_signals(pe_ratio=20)}, "BROKEN": {"ticker": "BROKEN"}}
+    query = NS(list_latest=lambda: [], get_detail=lambda t: saved.get(t))
     monkeypatch.setattr(deps, "get_equity_query_service", lambda: query)
     monkeypatch.setattr(deps, "get_promise_service", lambda: NS(get_ledger=lambda t: None))
     monkeypatch.setattr(deps, "get_position_review_service", lambda: NS(run_position_review=lambda t: None))
-    compared = json.loads(query_terminal_v2_screener.invoke({"tickers_comma_separated": "NVDA,ZZZZ"}))
-    assert [s["ticker"] for s in compared["stocks"]] == ["NVDA"] and compared["not_analyzed"] == ["ZZZZ"]
+    compared = json.loads(query_terminal_v2_screener.invoke({"tickers_comma_separated": "NVDA,ZZZZ,BROKEN"}))
+    assert [s["ticker"] for s in compared["stocks"]] == ["NVDA"] and compared["not_analyzed"] == ["ZZZZ", "BROKEN"]
+    assert compared["stocks"][0]["figures"]["pe_ratio"] == 20 and "ticker" not in compared["units"]
     assert "ไม่พบข้อมูล" in get_equity_promises_and_reviews.invoke({"ticker": "NVDA"})
 
     monkeypatch.setattr(deps, "get_promise_service", lambda: NS(get_ledger=lambda t: NS(model_dump=lambda: {"score": 9})))

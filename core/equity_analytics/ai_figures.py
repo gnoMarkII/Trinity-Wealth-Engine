@@ -20,11 +20,11 @@ _BESIDE = "the unit is in the words beside it"
 UNITS: dict[str, tuple[str, ...]] = {
     _PER_SHARE: (
         "alternative_intrinsic_value", "atr_14", "base", "bear", "book_value_per_share", "breakout_stop_loss", "bull",
-        "buy_zone_max", "buy_zone_min", "consensus_target_high", "consensus_target_low", "growth_delta_per_1pct",
+        "buy_zone_max", "buy_zone_min", "consensus_target_high", "consensus_target_low", "dcf_fair_value", "growth_delta_per_1pct",
         "insider_buy_range_max", "insider_buy_range_min", "intrinsic_value_at_peak_margin", "intrinsic_value_exit_multiple",
         "intrinsic_value_today", "invalidation_stop_loss", "key_resistance_level", "key_support_level", "latest_ohlcv_close",
         "macro_yield_shock_100bps_delta", "macro_yield_shock_50bps_delta", "margin_delta_per_1pct", "sma_200", "sma_50",
-        "value_high", "value_low", "value_on_average_roe",
+        "rdcf_intrinsic_value_today", "value_high", "value_low", "value_on_average_roe",
     ),
     _MONEY: (
         "adtv_local_currency", "base_revenue", "capex", "depreciation", "ebit", "enterprise_value", "equity_value",
@@ -51,7 +51,7 @@ UNITS: dict[str, tuple[str, ...]] = {
     _OF_TEN: (
         "business_conviction_score", "core_conviction_score", "execution_readiness_score", "investment_conviction_score",
     ),
-    _OF_NINE: ("f_score",),
+    _OF_NINE: ("f_score", "piotroski_f_score"),
     _PART_OF_ONE: ("raw_sloan_accrual_ratio", "sloan_accrual_ratio"),
     _BESIDE: ("numeric_value", "threshold_value"),
 }
@@ -74,7 +74,7 @@ _SAME_FIGURE_AGAIN = re.compile(r"_(?:cents|usd_str)$|^(?:market_cap|raw_analysi
 # The first pattern that fits counts. A figure outside its range cannot be true, however odd the company is.
 _POSSIBLE: tuple[tuple[re.Pattern[str], float, float], ...] = tuple((re.compile(p), low, high) for p, low, high in (
     (r"^core_conviction_score$|^(?:business|investment)_conviction_score$|^execution_readiness_score$", 0, 10),
-    (r"^f_score$", 0, 9),
+    (r"^(?:piotroski_)?f_score$", 0, 9),
     (r"_score$|^price_percentile_5y$", 0, 100),
     (r"_count(?:_90d)?$|^shares_outstanding$|^market_cap$|^atr_14$|^discount_factor$|^missing_trading_sessions$", 0, math.inf),
     (r"^(?:analysis_price|current_price|current_stock_price|latest_ohlcv_close|raw_analysis_price|sma_50|sma_200)$", 1e-9, math.inf),

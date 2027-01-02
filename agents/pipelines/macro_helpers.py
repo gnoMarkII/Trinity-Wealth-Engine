@@ -66,10 +66,6 @@ def prepare_allocator_quant_payload(
     allocator_quant_data["valid_observables"] = valid_observables
     allocator_quant_data["invalid_observables"] = unverified_observables
     allocator_quant_data["regional_data_gaps"] = allocator_quant_data.get("data_gaps", [])
-    allocator_quant_data["market_observables_by_validity"] = {
-        "VALID INSTITUTIONAL HARD DATA OBSERVABLES (USE FOR HIGH/MEDIUM CONFIDENCE)": valid_observables,
-        "UNVERIFIED PROXIES & STALE INDICATORS (DO NOT USE FOR CONFIDENCE / LOW CONFIDENCE ONLY)": unverified_observables,
-    }
     evaluated_source_files = {
         obs.source_file for obs in observable_registry.values() if obs.source_file
     }

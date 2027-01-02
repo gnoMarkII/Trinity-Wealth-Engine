@@ -78,9 +78,19 @@ def _extract_observed_at(row: dict, keys: list[str], today_str: str) -> tuple[st
     return "1970-01-01", False
 
 
+# Told by the symbol, because the words mislead: "(USD/oz)" and "Euro Area CPI" are not about exchange rates.
+_BUCKET_OF_SYMBOL = {
+    "GC=F": "commodities", "CL=F": "commodities", "HG=F": "commodities", "NG=F": "commodities", "BTC-USD": "risk",
+    "VGK": "equities", "CLVMNACSCAB1GQEA19": "equities", "CP0000EZ19M086NEST": "cash", "ECBDFR": "cash", "M2SL": "cash",
+    "T5YIE": "fixed_income",
+}
+
+
 def _infer_asset_bucket(indicator: str, source_key: str) -> str:
     text = indicator.lower()
     symbol = _extract_symbol(indicator).lower()
+    if symbol.upper() in _BUCKET_OF_SYMBOL:
+        return _BUCKET_OF_SYMBOL[symbol.upper()]
     if any(k in text or k in symbol for k in ["dgs", "tnx", "tyx", "fvx", "t10y", "yield", "treasury", "bond", "spread", "lqd", "hyg", "dfii10", "tips"]):
         return "fixed_income"
     if any(k in text or k in symbol for k in ["dxy", "dollar", "usd", "eur", "jpy", "cny", "thb", "=x", "dtwexbgs", "current account", "tourist arrivals"]):
@@ -115,6 +125,9 @@ def _infer_unit(value: str, indicator: str) -> str:
     market_units = {"HYG": "USD", "LQD": "USD", "BTC-USD": "USD",
                     "GC=F": "USD/oz", "CL=F": "USD/bbl", "NG=F": "USD/MMBtu", "HG=F": "USD/lb",
                     "DX-Y.NYB": "pts", "^GSPC": "pts", "^NDX": "pts", "^RUT": "pts", "^VIX": "pts",
+                    "^SET.BK": "pts", "NFCI": "index", "UMCSENT": "index", "DTWEXBGS": "index",
+                    "HOUST": "thousand homes a year", "M2SL": "USD Bil", "EEM": "USD", "EPP": "USD", "EWJ": "USD",
+                    "ILF": "USD", "INDA": "USD", "MCHI": "USD", "VGK": "USD",
                     "EURUSD=X": "USD per EUR", "USDJPY=X": "JPY per USD", "USDCNY=X": "CNY per USD"}
     if symbol in market_units:
         return market_units[symbol]
@@ -222,6 +235,7 @@ def _apply_validity(obs: MarketObservable, today_str: str) -> MarketObservable:
 
 
 _CANONICAL_REGION_MAPPING: dict[str, str] = {
+    "asia pacific": "Global",  # first: "Asia Pacific ex-Japan" is not Japan
     "united states": "United States",
     "usa": "United States",
     "us": "United States",

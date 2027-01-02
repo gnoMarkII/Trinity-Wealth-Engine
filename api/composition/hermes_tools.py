@@ -6,9 +6,14 @@ from functools import partial
 from typing import Any, Optional
 
 from api.composition.entrance import wiring
+from core.equity_analytics.ai_figures import units_told
 from core.logger import get_logger
 from core.portfolio.stock_cap import resolve_stock_cap
 from fastapi import Request
+from schemas.micro_quant_schemas import QuantSignals
+from tools.hermes_bridge.answers import (
+    compared_stock, look_through_answer, macro_answer, morning_answer, stock_answer, theses_answer,
+)
 
 logger = get_logger(__name__)
 
@@ -142,7 +147,7 @@ def _get_macro_data() -> str:
     dash = wiring().get_macro_service().dashboard()
     if not dash:
         return "ยังไม่มีบทวิเคราะห์ภาพรวมเศรษฐกิจในระบบ"
-    return json.dumps(dash, ensure_ascii=False, indent=2, default=str)
+    return json.dumps(macro_answer(dash), ensure_ascii=False, default=str)
 
 
 def _get_portfolio_data() -> str:
@@ -269,10 +274,12 @@ def _get_digest_data() -> str:
     return "ยังไม่มีสรุป Daily Digest สำหรับวันนี้"
 
 
-def _get_equity_report_data(ticker: str) -> str:
-    from schemas.micro_quant_schemas import QuantSignals
-    from tools.hermes_bridge.equity_summary import summarize_signals
+def _read_analysis(ticker: str, detail: dict[str, Any]) -> tuple[dict[str, Any], QuantSignals, Any]:
+    cyclical = wiring().get_margin_cycle_service().for_the_text(str(detail.get("ticker") or ticker))
+    return detail, QuantSignals.model_validate(detail["quant_signals"]), cyclical
 
+
+def _get_equity_report_data(ticker: str) -> str:
     resolved = _resolve_known_ticker(ticker)
     candidates = [resolved] if resolved else []
     raw_upper = (ticker or "").strip().upper()
@@ -283,20 +290,7 @@ def _get_equity_report_data(ticker: str) -> str:
     for cand in candidates:
         detail = eq_svc.get_detail(cand)
         if detail and isinstance(detail, dict):
-            payload: dict[str, Any] = {
-                "ticker": detail.get("ticker", cand),
-                "company_name": detail.get("company_name", cand),
-                "analysis_date": detail.get("analysis_date"),
-                "evaluated_at": detail.get("evaluated_at"),
-                "composite_score": detail.get("composite_score"),
-                "market_sentiment": detail.get("market_sentiment"),
-                "base_case_summary": detail.get("base_case_summary"),
-                "narrative_analysis": detail.get("narrative_analysis"),
-                "thesis_delta": detail.get("thesis_delta"),
-            }
-            payload["quant_signals_summary"] = summarize_signals(QuantSignals.model_validate(detail["quant_signals"]))
-            payload["quant_signals"] = detail["quant_signals"]
-            return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+            return json.dumps(stock_answer(*_read_analysis(cand, detail)), ensure_ascii=False, default=str)
     target_label = resolved or raw_upper or ticker
     return f"ไม่พบบทวิเคราะห์ของหุ้น {target_label} ในฐานข้อมูล"
 
@@ -336,7 +330,7 @@ def _get_look_through_data() -> str:
     dto = wiring().get_fund_look_through_service().get_portfolio_look_through_dto(portfolio_id="default")
     if not dto:
         raise RuntimeError("fund look-through returned no result")
-    return json.dumps({**dto.model_dump(), "data_gaps": _fund_data_gaps()}, ensure_ascii=False, indent=2, default=str)
+    return json.dumps({**look_through_answer(dto.model_dump()), "data_gaps": _fund_data_gaps()}, ensure_ascii=False, default=str)
 
 
 def _get_fund_performance_data(symbol: str, timeframe: str = "3Y") -> str:
@@ -413,16 +407,15 @@ def _get_screener_data(tickers: list[str]) -> str:
         if not isinstance(det, dict) or not det:
             missing.append(t)
             continue
-        results.append({
-            "ticker": det.get("ticker", t),
-            "company_name": det.get("company_name", t),
-            "composite_score": det.get("composite_score"),
-            "market_sentiment": det.get("market_sentiment"),
-            "quant_signals": det.get("quant_signals"),
-        })
+        try:
+            results.append(compared_stock(*_read_analysis(t, det)))
+        except (KeyError, ValueError) as exc:  # one broken record must not hide the other stocks
+            logger.warning("The saved analysis of %s cannot be read: %s", t, exc)
+            missing.append(t)
     if not results:
         return f"ยังเปรียบเทียบไม่ได้ เพราะไม่มีบทวิเคราะห์ของ {', '.join(missing)} ในระบบ"
-    return json.dumps({"stocks": results, "not_analyzed": missing}, ensure_ascii=False, indent=2, default=str)
+    units = units_told([stock["figures"] for stock in results])
+    return json.dumps({"stocks": results, "units": units, "not_analyzed": missing}, ensure_ascii=False, default=str)
 
 
 def _search_vault_data(query: str) -> str:
@@ -450,7 +443,7 @@ def _get_morning_delta_data() -> str:
     try:
         svc = wiring().get_pm_review_service()
         packet = svc.build_morning_packet()
-        return json.dumps(packet.to_dict(), ensure_ascii=False, indent=2, default=str)
+        return json.dumps(morning_answer(packet.to_dict()), ensure_ascii=False, default=str)
     except Exception as exc:
         return f"ไม่สามารถดึงข้อมูล Morning Delta ได้: {exc}"
 
@@ -465,7 +458,7 @@ def _get_stock_theses_data(ticker: str = "") -> str:
                 return json.dumps(t.to_dict(), ensure_ascii=False, indent=2, default=str)
             return f"ไม่พบ Thesis สำหรับหุ้น {clean}"
         theses = svc.list_active_theses()
-        return json.dumps([t.to_dict() for t in theses], ensure_ascii=False, indent=2, default=str)
+        return json.dumps(theses_answer([t.to_dict() for t in theses]), ensure_ascii=False, default=str)
     except Exception as exc:
         return f"ไม่สามารถดึงข้อมูล Theses ได้: {exc}"
 

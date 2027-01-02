@@ -20,6 +20,8 @@ from core.model_registry import get_model_name
 from core.prompt_harness import get_harness
 from core.sandbox.memory_hygiene import redact_for_egress
 from core.sandbox.models import AdvisorChatMessage, SandboxConfig
+from core.tool_harness import truncate_tool_output
+from tools.hermes_bridge.answers import ANSWER_CHARS
 from tools.hermes_bridge.sandbox_adapter import (
     SandboxAdapter,
     parse_skill_frontmatter,
@@ -207,7 +209,7 @@ def run_readonly_subagents_sync(
                     tfn = tool_map.get(tname)
                     if tfn is not None:
                         try:
-                            out = str(tfn.invoke(targs))[:3000]
+                            out = truncate_tool_output(tfn.invoke(targs), max_chars=ANSWER_CHARS)
                         except Exception as exc:
                             out = f"Tool Error: {exc}"
                     else:

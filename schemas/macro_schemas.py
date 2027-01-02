@@ -1,5 +1,6 @@
 from enum import Enum
 from typing import Literal, Optional, Any
+from pydantic.json_schema import SkipJsonSchema
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 from schemas.sector_rotation_schemas import SectorFactClaim, ResolvedMetricClaim, WatchCondition
 import re
@@ -1013,7 +1014,8 @@ class MacroStrategyDirection(BaseModel):
     pair_trades: list[PairTradeStrategy] = Field(default_factory=list, description="กลยุทธ์จับคู่เทรด Relative Value")
     risk_scenarios: list[RiskMitigationScenario] = Field(default_factory=list, description="การบริหารความเสี่ยงแบบจำลองและ Hedge")
     validation_warnings: list[str] = Field(default_factory=list, description="คำเตือนกรณีถูกลดระดับความน่าเชื่อถือ")
-    observable_registry: dict[str, MarketObservable] = Field(default_factory=dict, exclude=True, description="Registry ของ MarketObservable ทั้งหมดในระบบ")
+    # Not offered to the AI: an empty one from it made every checked figure look unchecked, and took it out of the text.
+    observable_registry: SkipJsonSchema[dict[str, MarketObservable]] = Field(default_factory=dict, exclude=True, description="Registry ของ MarketObservable ทั้งหมดในระบบ")
     generated_by: str = Field(default="strategic_allocator", description="ระบบหรือ agent ที่สร้างรายงานนี้")
     source_files: list[str] = Field(default_factory=list, description="ไฟล์ต้นทางทั้งหมดที่ใช้ในการประเมิน")
     data_timestamp_notes: list[str] = Field(default_factory=list, description="บันทึกเวลาของข้อมูลที่ใช้")
