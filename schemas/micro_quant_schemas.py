@@ -768,6 +768,7 @@ class MicroQuantOutput(BaseModel):
     narrative_analysis: str
     base_case_summary: str
     narrative_status: Literal["available", "unavailable", "pending"] = "available"
+    text_notes: list[str] = Field(default_factory=list)  # told beside the text
     error_code: Optional[str] = None
     numeric_revision_id: Optional[str] = None
     evidence_snapshot_hash: Optional[str] = None

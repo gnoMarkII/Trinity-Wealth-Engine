@@ -43,6 +43,8 @@ class EquityDetailDTO(EquitySummaryDTO):
     thesis_delta: Optional[ThesisDeltaSummary] = None
     data_quality_flag_labels: dict[str, DataQualityFlagLabelDTO] = Field(default_factory=dict)
     no_value_note: Optional[str] = None
+    things_to_know: list[str] = Field(default_factory=list)
+    text_notes: list[str] = Field(default_factory=list)
 
 
 class EquityYouTubeMentionDTO(BaseModel):

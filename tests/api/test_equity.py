@@ -113,7 +113,7 @@ def test_get_equity_detail_from_model_dump(equity_tmp_vault):
             "market": "US",
             "evaluated_at": "2026-08-04T08:00:00Z",
             "company_name": "Apple Inc",
-            "data_quality_flags": ["some_flag"]
+            "data_quality_flags": ["some_flag", "non_actionable_dcf:valuation"]
         },
         sentiment_context={
             "evaluated_at": "2026-08-04T08:00:00Z",
@@ -121,7 +121,8 @@ def test_get_equity_detail_from_model_dump(equity_tmp_vault):
             "sources_summary": "Test sources"
         },
         narrative_analysis="Test narrative",
-        base_case_summary="Test base case"
+        base_case_summary="Test base case",
+        text_notes=["a note beside the text"],
     )
     dump_data = model.model_dump()
     create_mock_sidecar(Path(equity_tmp_vault), "AAPL", "2026-08-04", dump_data)
@@ -131,6 +132,8 @@ def test_get_equity_detail_from_model_dump(equity_tmp_vault):
     data = response.json()
     assert data["company_name"] == "Apple Inc"
     assert "some_flag" in data["data_quality_flags"]
+    assert data["text_notes"] == ["a note beside the text"]
+    assert len(data["things_to_know"]) == 1  # worked out from the figures, so older analyses have them too
 
 def test_get_equity_detail_not_found(equity_tmp_vault):
     response = client.get("/api/equity/AAPL")

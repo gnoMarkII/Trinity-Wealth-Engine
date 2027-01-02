@@ -111,13 +111,6 @@ def test_saying_a_dcf_is_impossible_is_not_a_contradiction():
     ).issues == []
 
 
-def test_a_weak_dcf_asks_for_a_rewrite_but_never_hides_the_text():
-    result = EquityVerificationResult.from_narrative(
-        _text("เป้าหมายราคาตาม DCF น่าสนใจ"), _sent(data_quality_flags=["non_actionable_dcf:valuation"])
-    )
-    assert result.should_retry and not result.blocking_issues
-
-
 def test_a_contradiction_is_written_again_with_the_reason_and_the_first_text():
     model = _model(_text(WRONG), _text(RIGHT))
     out, quality = invoke_equity_with_verifier(model, [{"role": "user", "content": "ZZTEST"}], _sent(**INDEBTED))
@@ -142,9 +135,9 @@ def test_a_second_text_that_is_still_wrong_is_not_handed_out():
 
 def test_a_text_that_stops_after_the_first_part_is_written_again_but_never_hidden():
     short, whole = _text(RIGHT, rest=""), _text(RIGHT)
-    assert invoke_equity_synthesizer(_model(short, whole), json.dumps(_sent(**INDEBTED)), "{}") is whole
+    assert invoke_equity_synthesizer(_model(short, whole), json.dumps(_sent(**INDEBTED)), "{}") == whole
     model = _model(short, short)
-    assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), "{}") is short
+    assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), "{}") == short
     assert "ครบทั้ง 5 ส่วน" in model.with_structured_output.return_value.invoke.call_args_list[1].args[0][-1]["content"]
 
 
@@ -152,7 +145,7 @@ def test_an_amount_from_the_news_is_known_to_the_checker():
     news = json.dumps({"news_context": "ZZTEST won an order worth 3.75 billion"})
     said = _text("ได้คำสั่งซื้อใหม่ 3.75 พันล้านดอลลาร์")
     model = _model(said)
-    assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), news) is said
+    assert invoke_equity_synthesizer(model, json.dumps(_sent(**INDEBTED)), news) == said
 
 
 def test_an_english_text_is_written_again_but_never_hidden():
@@ -163,3 +156,11 @@ def test_an_english_text_is_written_again_but_never_hidden():
     narrative, quality = invoke_equity_with_verifier(model, [{"role": "user", "content": "x"}], _sent())
     assert narrative is english and quality.issues and not quality.blocking_issues
     assert model.with_structured_output.return_value.invoke.call_count == 2
+
+
+def test_a_figure_the_writer_was_told_is_not_called_unknown():
+    figures = {"raw_analysis_price": 120.0, "reverse_dcf_result": {"mos_entry_price_today": 76.97}}
+    for said, known in (("55.9%", True), ("61.3%", False)):
+        text = EquityNarrativeOutput(narrative_analysis=f"ราคาตอนนี้สูงกว่าจุดซื้อที่ปลอดภัยถึง {said}", base_case_summary="ถือหรือรอดูจังหวะ")
+        found = EquityVerificationResult.from_narrative(text, figures, "ข้อมูลที่ส่งให้ AI").blocking_issues
+        assert (found == []) is known, found

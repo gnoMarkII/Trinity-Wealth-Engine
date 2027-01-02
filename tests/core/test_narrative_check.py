@@ -2,7 +2,7 @@
 import pytest
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
-from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_weak_points, hidden_narrative, without_system_words
+from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_remarks, hidden_narrative, text_notes, tidy_text
 
 FIGURES = {
     "roic_pct": 22.01,
@@ -138,45 +138,12 @@ SOLD = {"insider_conviction": {
 
 
 @pytest.mark.parametrize("text, said", [
-    ("The company keeps growing, while insiders sold shares outside their plans.", "ภาษาไทย"),
-    ("บริษัทเติบโตดีและมีกระแสเงินสดแข็งแรง", "28 รายการ รวม 55.00 ล้านดอลลาร์"),
-    ("ผู้บริหารขายหุ้นรวม 40 ราย ใน 90 วัน", "40 รายการ"),
-])
-def test_weak_points_are_named(text, said):
-    found = find_weak_points(text, SOLD)
-    assert len(found) == 1 and said in found[0]
-
-
-@pytest.mark.parametrize("figures, said, enough", [
-    ({"operating_margin_without_one_off_gain": {"value_pct": 17.5}}, "17.5%", "งบมีกำไรครั้งเดียวรวมอยู่"),
-    ({"reverse_dcf_result": {"company_archetype": "cyclical", "intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "เป็นหุ้นวัฏจักรที่อัตรากำไรสูงกว่าค่ากลาง"),
-])
-def test_what_the_system_changed_in_the_value_has_to_be_told(figures, said, enough):
-    found = find_weak_points("บริษัทเติบโตดี", figures)
-    assert len(found) == 1 and said in found[0]
-    assert find_weak_points(f"บริษัทเติบโตดี แต่{enough}", figures) == []
-
-
-def test_a_stop_that_is_broken_is_told_as_broken():
-    figures = {"tactical_setup": {"pullback_entry_status": "below_stop", "invalidation_stop_loss": 100.0, "current_price": 98.0}}
-    assert "ไปแล้ว" in find_weak_points("สมมติฐานจะล้มเหลวหากราคาหลุดแนวรับสำคัญที่ 100.00 ดอลลาร์", figures)[0]
-    assert find_weak_points("ราคาหลุดแนวรับสำคัญที่ 100.00 ดอลลาร์ไปแล้ว", figures) == []
-    figures["tactical_setup"]["pullback_entry_status"] = "in_buy_zone"
-    assert find_weak_points("สมมติฐานจะล้มเหลวหากราคาหลุดแนวรับ", figures) == []
-
-
-@pytest.mark.parametrize("text, said", [
-    ("ระวังกับดักกำไรสูงสุด (Peak Earnings Trap)", "สูงกว่าปกติแทน"),
-    ("กำไรของบริษัทอยู่ที่จุดสูงสุดแล้ว", "สูงกว่าปกติแทน"),
-    ("กำไรตอนนี้อยู่ในระดับ Above Usual", "คำไทย"),
-    ("ระบบพบ Values Disagree ของมูลค่า", "คำไทย"),
-    ("ข้อมูลคุณภาพของหุ้นตัวนี้มีคำเตือนสำคัญคือ'missing_debt_data:debt' และstale_price ซึ่งทำให้ความเชื่อมั่นลดลง", "missing_debt_data:debt, stale_price เป็นรหัสภายใน"),
+    ("ระวังกับดักกำไรสูงสุด (Peak Earnings Trap)", "ความเห็นของ AI"),
+    ("กำไรของบริษัทอยู่ที่จุดสูงสุดแล้ว", "ความเห็นของ AI"),
     ("ราคาเทียบกับ EV/EBITDA และ CapEx/D&A ตามแผน 10b5-1", None),
-    ("ใช้ค่าความเสี่ยงประเทศแบบ Hardcoded", "คำไทย"),
-    ("มีอัตราส่วนเงินกองทุนต่อสินทรัพย์เสี่ยงที่สะท้อนความมั่นคง", "ไม่มีอยู่ในข้อมูล"),
+    ("มีอัตราส่วนเงินกองทุนต่อสินทรัพย์เสี่ยงที่สะท้อนความมั่นคง", "ระบบไม่มีข้อมูล"),
     ("อัตราส่วนเงินกองทุนต่อสินทรัพย์เสี่ยงอยู่ที่ 15.2% และไม่มีข้อมูลเงินกองทุนชั้นอื่น", None),
     ("กำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง", "อัตรากำไรจากการดำเนินงาน"),
-    ("ราคาอยู่ใน Stage 4 และหลุดแนวรับสำคัญไปแล้ว", "ยังสูงกว่าแนวรับ 95.00"),
     ("อัตรากำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง ราคายังไม่หลุดแนวรับ และจะแย่ลงหากหลุดแนวรับแล้ว", None),
     ("หากหลุดระดับ 90.00 ดอลลาร์ จะถือว่าหลุดแนวรับสำคัญไปแล้ว", None),
     ("กำไรตอนนี้สูงกว่าปกติ กำไรเพิ่มขึ้น 12% ราคาลงจากจุดสูงสุด และยังไม่รู้ว่ากำไรถึงจุดสูงสุดหรือยัง", None),
@@ -186,24 +153,31 @@ def test_words_that_say_more_than_the_figures(text, said):
         "reverse_dcf_result": {"reported_ebit_margin_pct": 79.69},
         "tactical_setup": {"pullback_entry_status": "in_buy_zone", "current_price": 98.0, "key_support_level": 95.0, "invalidation_stop_loss": 90.0},
     }
-    found = find_weak_points(text, figures)
+    assert find_mismatches("ราคาอยู่ใน Stage 4 และหลุดแนวรับสำคัญไปแล้ว", figures) == ["ข้อความบอกว่าราคาหลุดแนวรับแล้ว แต่ราคา 98.00 ยังสูงกว่าแนวรับ 95.00 ให้เขียนว่ายังไม่หลุด"]
+    found = find_remarks(text, figures)
+    assert [m for m in find_mismatches(text, figures) if "แนวรับ" in m] == []
     assert len(found) == (said is not None) and (said is None or said in found[0]), found
 
 
 @pytest.mark.parametrize("text, left", [
     ("มูลค่าต่างกัน (Values Disagree) จึงยังสรุปไม่ได้", "มูลค่าต่างกัน จึงยังสรุปไม่ได้"),
     ("คำแนะนำคือ 'ถือหรือรอ' (HOLD_WAIT) ต่อไป", "คำแนะนำคือ 'ถือหรือรอ' ต่อไป"),
+    ("คำเตือนสำคัญคือ'missing_debt_data:debt' และstale_price", "คำเตือนสำคัญคือไม่มีข้อมูลหนี้ และราคาเก่า"),
+    ("กำไรตอนนี้ Above Usual และ values_disagree อยู่", "กำไรตอนนี้ สูงกว่าปกติ และ อยู่"),
+    ("ผู้บริหารขายหุ้นรวม 40 ราย ใน 90 วัน มีลูกค้ารายได้ 40 รายการ", "ผู้บริหารขายหุ้นรวม 40 รายการ ใน 90 วัน มีลูกค้ารายได้ 40 รายการ"),
+    ("บริษัทมีลูกค้า 40 รายในไทย EV/EBITDA และ 10b5-1", "บริษัทมีลูกค้า 40 รายในไทย EV/EBITDA และ 10b5-1"),
     ("ความเสี่ยงประเทศแบบคงที่ (Hardcoded Country Risk Premium)", "ความเสี่ยงประเทศแบบคงที่"),
     ("ส่วนเผื่อความปลอดภัย (Margin of Safety) 17% (ROE 10.9%) (Hold/Wait)", "ส่วนเผื่อความปลอดภัย (Margin of Safety) 17% (ROE 10.9%) (Hold/Wait)"),
 ])
-def test_names_of_the_system_in_brackets_are_taken_out(text, left):
-    assert without_system_words(text) == left
+def test_slips_are_put_right_without_an_ai(text, left):
+    words = {"missing_debt_data:debt": "ไม่มีข้อมูลหนี้", "stale_price": "ราคาเก่า"}
+    assert tidy_text(text, words) == left
 
 
 def test_a_figure_of_the_company_is_no_average_of_its_sector():
     figures = {"sector_kpis": {"kpis": [{"name": "ROE", "value": 13.3}, {"name": "NIM", "value": None}]}}
-    assert "ของบริษัทนี้เอง" in find_weak_points("ROE ใกล้เคียงกับค่าเฉลี่ยของกลุ่มอุตสาหกรรมที่ 13.3%", figures)[0]
-    assert find_weak_points("ROE 13.3% สูงกว่าค่าเฉลี่ยของกลุ่มที่ 10%", figures) == []
+    assert "ของบริษัทนี้เอง" in find_remarks("ROE ใกล้เคียงกับค่าเฉลี่ยของกลุ่มอุตสาหกรรมที่ 13.3%", figures)[0]
+    assert find_remarks("ROE 13.3% สูงกว่าค่าเฉลี่ยของกลุ่มที่ 10%", figures) == []
 
 
 @pytest.mark.parametrize("text, is_wrong", [
@@ -220,8 +194,8 @@ def test_a_figure_of_the_company_is_no_average_of_its_sector():
 def test_the_upside_belongs_to_the_target_in_12_months(text, is_wrong, prefix):
     value = "alternative_intrinsic_value" if prefix else "intrinsic_value_today"
     valuation = {f"{prefix}upside_12m_pct": -20.0, value: 75.0, f"{prefix}target_price_12m": 80.0}
-    found = find_weak_points(text, {"reverse_dcf_result": valuation})
-    assert [w for w in found if "ให้แก้ให้ตรงคู่" in w] == found and bool(found) is is_wrong
+    found = find_remarks(text, {"reverse_dcf_result": valuation})
+    assert [w for w in found if "ไม่ใช่มูลค่าวันนี้" in w] == found and bool(found) is is_wrong
 
 
 @pytest.mark.parametrize("text, is_wrong", [
@@ -248,10 +222,10 @@ def test_the_ai_is_told_the_unit_of_the_changes():
 
 def test_only_the_system_may_call_a_stock_cyclical():
     text = "ธนาคารนี้เป็นหุ้นวัฏจักร กำไรตอนนี้สูงกว่าค่าเฉลี่ย"
-    assert "ระบบไม่มีข้อมูลนั้น" in find_weak_points(text, {"reverse_dcf_result": {"company_archetype": "general"}})[0]
-    assert find_weak_points(text, {"cyclical_business": {"profit_now": "above_usual"}}) == []
-    assert find_weak_points(text, {"reverse_dcf_result": {"company_archetype": "cyclical"}}) == []
-    assert find_weak_points("กำไรขึ้นลงตามวัฏจักรเศรษฐกิจ", {"reverse_dcf_result": {}}) == []
+    assert "ระบบไม่มีข้อมูลนั้น" in find_remarks(text, {"reverse_dcf_result": {"company_archetype": "general"}})[0]
+    assert find_remarks(text, {"cyclical_business": {"profit_now": "above_usual"}}) == []
+    assert find_remarks(text, {"reverse_dcf_result": {"company_archetype": "cyclical"}}) == []
+    assert find_remarks("กำไรขึ้นลงตามวัฏจักรเศรษฐกิจ", {"reverse_dcf_result": {}}) == []
 
 
 def test_an_average_over_the_years_is_worked_out_again():
@@ -260,15 +234,6 @@ def test_an_average_over_the_years_is_worked_out_again():
     assert find_mismatches("CapEx/D&A เฉลี่ย 3 ปีที่ 2.27x", figures) == []
     assert find_mismatches("CapEx/D&A เฉลี่ย 3 ปีที่ 2.57x", figures)
     assert find_mismatches("CapEx/D&A ปีล่าสุดที่ 2.27x", figures)
-
-
-@pytest.mark.parametrize("text, figures", [
-    ("ผู้บริหารขายหุ้นนอกแผน 28 รายการ มูลค่า 55 ล้านดอลลาร์ ขณะที่ ROIC ยังสูงกว่า WACC", SOLD),
-    ("บริษัทเติบโตดี มีลูกค้า 40 รายในไทย", {}),
-    ("บริษัทเติบโตดี", {"insider_conviction": {"unflagged_s_count_90d": 3, "unflagged_s_value_usd": 900_000.0}}),
-])
-def test_texts_without_weak_points(text, figures):
-    assert find_weak_points(text, figures) == []
 
 
 @pytest.mark.parametrize("text, wrong", [
@@ -297,25 +262,12 @@ def test_a_margin_of_safety_needs_a_value(text, wrong):
     assert find_mismatches(text, {"reverse_dcf_result": {"current_margin_of_safety_pct": 15.0}}) == []
 
 
-def test_a_bank_with_two_values_has_to_name_both():
-    basis = {"values_disagree": True, "value_on_average_roe": 17.5}
-    figures = {"reverse_dcf_result": {"alternative_intrinsic_value": 24.0, "bank_value_basis": basis}}
-    assert "17.50" in find_weak_points("มูลค่า 24.00 ดอลลาร์ สูงกว่าราคา", figures)[0]
-    assert find_weak_points("มูลค่า 24.00 ดอลลาร์ แต่กำไรเฉลี่ยให้ 17.50 ดอลลาร์", figures) == []
-    basis["values_disagree"] = False
-    assert find_weak_points("มูลค่า 24.00 ดอลลาร์ สูงกว่าราคา", figures) == []
-
-
 @pytest.mark.parametrize("text", ["ไม่มีภาระหนี้ที่น่ากังวล", "ภาระหนี้อยู่ในระดับที่จัดการได้ดี"])
 def test_debt_that_is_not_known_is_not_called_fine(text):
-    assert "ไม่มีข้อมูลคุณภาพหนี้" in find_weak_points(text, {"data_quality_flags": ["missing_debt_quality_data:debt_quality"]})[0]
-    assert find_weak_points(text, {"data_quality_flags": []}) == []
+    assert "ไม่มีข้อมูลคุณภาพหนี้" in find_remarks(text, {"data_quality_flags": ["missing_debt_quality_data:debt_quality"]})[0]
+    assert find_remarks(text, {"data_quality_flags": []}) == []
 
 
-@pytest.mark.parametrize("profit, text, is_asked", [
-    ("above_usual", "หุ้นถูกเพราะ P/E ต่ำ", True), ("below_usual", "P/E สูง", True), ("near_usual", "P/E 9 เท่า", False),
-    ("above_usual", "เป็นหุ้นวัฏจักรที่กำไรสูงกว่าปกติ P/E 6.1 เท่าอาจดูถูกเกินจริง", False),
-])
-def test_a_cyclical_far_from_its_usual_profit_has_to_be_called_one(profit, text, is_asked):
-    found = find_weak_points(text, {"cyclical_business": {"profit_now": profit, "pe_now": 6.1}})
-    assert any("วัฏจักร" in point for point in found) is is_asked
+def test_a_text_that_stops_early_is_told_to_the_reader():
+    assert text_notes("บริษัทเติบโตดี", "ถือหรือรอ", {}) == ["บทวิเคราะห์นี้ไม่ครบทุกหัวข้อ"]
+    assert text_notes("บริษัทเติบโตดี " * 100, "ถือหรือรอ", {}) == []

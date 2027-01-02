@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm  # noqa: E402
 from core.equity_analytics.ai_figures import impossible_figures  # noqa: E402
+from core.equity_analytics.narrative_check import find_remarks  # noqa: E402
 from schemas.micro_quant_schemas import EquityNarrativeOutput, QuantSignals  # noqa: E402
 from validators.equity_verifier import EquityVerificationResult  # noqa: E402
 
@@ -37,6 +38,8 @@ def problems_of(saved: dict[str, Any], cyclical: Any = None) -> Iterator[str]:
     checked = EquityVerificationResult.from_narrative(text, sent, json.dumps(sent, ensure_ascii=False))
     for issue in checked.issues:
         yield f"{'ขัดกับตัวเลข' if issue in checked.blocking_issues else 'ควรเขียนใหม่'}: {issue}"
+    for note in find_remarks(f"{text.narrative_analysis}\n{text.base_case_summary}", sent):
+        yield f"หมายเหตุ: {note}"
 
 
 def main(tickers: list[str]) -> int:
@@ -52,7 +55,7 @@ def main(tickers: list[str]) -> int:
             continue
         looked_at += 1
         for problem in problems_of(saved, get_margin_cycle_service().for_the_text(saved["ticker"])):
-            found += 1
+            found += not problem.startswith("หมายเหตุ")
             print(f"{saved['ticker']} | {problem[:220]}")
     print(f"[CHECK AI WRITING] | {looked_at} stocks, {found} problems | no AI called")
     return 1 if found else 0

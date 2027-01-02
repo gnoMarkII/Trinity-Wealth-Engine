@@ -26865,6 +26865,20 @@
               }
             ],
             "title": "No Value Note"
+          },
+          "things_to_know": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Things To Know"
+          },
+          "text_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Text Notes"
           }
         },
         "type": "object",

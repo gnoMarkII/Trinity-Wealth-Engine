@@ -621,6 +621,8 @@ export const EquityDetail: React.FC<EquityDetailProps> = ({
               tactical={tactical}
               currencySymbol={currencySymbol}
               dataQualityFlags={data.data_quality_flags}
+              thingsToKnow={data.things_to_know}
+              textNotes={data.text_notes}
             />
 
             {/* Evidence Provenance Drawer (If Opened) */}

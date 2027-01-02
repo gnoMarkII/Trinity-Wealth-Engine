@@ -40,9 +40,12 @@ export interface Props {
   tactical?: TacticalSetupDTO | null
   currencySymbol?: string
   dataQualityFlags?: string[]
+  thingsToKnow?: string[]
+  textNotes?: string[]
 }
 
 import { getStanceBadgeStyle } from './executiveThesisHelpers'
+import { TextNotes, ThingsToKnow } from './ThingsToKnow'
 
 export default function ExecutiveThesisHero({
   scorecard,
@@ -60,6 +63,8 @@ export default function ExecutiveThesisHero({
   tactical,
   currencySymbol = '$',
   dataQualityFlags,
+  thingsToKnow,
+  textNotes,
 }: Props) {
   const [isNarrativeExpanded, setIsNarrativeExpanded] = useState(false)
   const stanceInfo = getStanceBadgeStyle(scorecard?.action_stance)
@@ -359,6 +364,7 @@ export default function ExecutiveThesisHero({
 
       {/* AI Synthesis & Narrative Analysis Block */}
       <div className="space-y-4 pt-1">
+        <ThingsToKnow facts={thingsToKnow} />
         {(baseCaseSummary || narrativeAnalysis) && (
           <div className="surface-inset rounded-xl p-5 space-y-3.5 shadow-sm">
             <div className="flex items-center justify-between border-b border-edge/60 pb-2.5">
@@ -406,6 +412,7 @@ export default function ExecutiveThesisHero({
                 </div>
               </div>
             )}
+            <TextNotes notes={textNotes} />
           </div>
         )}
 

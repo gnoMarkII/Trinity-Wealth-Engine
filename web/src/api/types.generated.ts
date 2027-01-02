@@ -10513,6 +10513,10 @@ export interface components {
             };
             /** No Value Note */
             no_value_note?: string | null;
+            /** Things To Know */
+            things_to_know?: string[];
+            /** Text Notes */
+            text_notes?: string[];
         };
         /** EquityNewsDTO */
         EquityNewsDTO: {

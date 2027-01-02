@@ -790,6 +790,7 @@ class EquityVaultQueryAdapter:
             "sentiment_context": sentiment,
             "narrative_analysis": model.narrative_analysis,
             "base_case_summary": model.base_case_summary,
+            "text_notes": model.text_notes,
             "generated_by": model.generated_by,
             "portfolio_context": model.portfolio_context.model_dump() if getattr(model, "portfolio_context", None) else None,
             "thesis_delta": model.thesis_delta.model_dump() if getattr(model, "thesis_delta", None) else None,

@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.jobs.ports import JobRepositoryPort
 from core.equity_analytics.ai_figures import is_needed, is_possible, units_told
-from core.equity_analytics.narrative_check import hidden_narrative, without_system_words
+from core.equity_analytics.narrative_check import hidden_narrative, text_notes
 from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import (
     MicroQuantOutput,
@@ -71,6 +71,7 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
     - Leaves out what the writer does not need, such as the same amount again in cents
     - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
     - Preserves scorecard, thesis falsifiers, and valuation structures
+    - Names the targets of the analysts as theirs
     - Names cash less debt ``net_cash`` or ``net_debt`` instead of leaving it to a minus sign
     - Says that the deltas of the value are money per share, which their names do not
     - Leaves out the second count of insider trades, which has no sales under a plan and so says 0 beside 19
@@ -106,6 +107,9 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
         data["smart_money_flags"] = {
             k: v for k, v in data["smart_money_flags"].items() if k not in ("insider_buy_count_90d", "insider_sell_count_90d")
         }
+    for name, told in (("upside_pct", "upside_to_mean_target_of_analysts_pct"), ("downside_pct", "change_to_lowest_target_of_analysts_pct")):
+        if name in data:  # the AI took them for the upside of the system
+            data[told] = data.pop(name)
     sent = _sanitize(data)
     forward, reverse = sent.get("dcf_result"), sent.get("reverse_dcf_result")
     if isinstance(forward, dict) and isinstance(reverse, dict):  # both tell the same checks
@@ -247,8 +251,9 @@ def _write_narrative(
         )
 
         final_output = provisional_output.model_copy()
-        final_output.narrative_analysis = without_system_words(narrative_res.narrative_analysis)
-        final_output.base_case_summary = without_system_words(narrative_res.base_case_summary)
+        final_output.narrative_analysis = narrative_res.narrative_analysis
+        final_output.base_case_summary = narrative_res.base_case_summary
+        final_output.text_notes = text_notes(final_output.narrative_analysis, final_output.base_case_summary, sanitized_quant)
         final_output.narrative_status = "available"
         final_output.error_code = None
 

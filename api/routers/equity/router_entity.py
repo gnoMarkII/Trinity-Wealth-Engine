@@ -8,6 +8,7 @@ from application.equity.query_service import (
     EquityResearchQueryService,
 )
 from core.equity_analytics.no_value import value_card_note
+from core.equity_analytics.reader_notes import things_to_know
 from tools.market.equity_report_formatter import build_data_quality_flag_labels
 
 router = APIRouter()
@@ -37,6 +38,7 @@ def get_equity_detail(
     detail = EquityDetailDTO.model_validate(payload)
     signals = detail.quant_signals
     detail.no_value_note = value_card_note(signals.reverse_dcf_result, signals.dcf_result)
+    detail.things_to_know = things_to_know(signals.model_dump())
     return detail
 
 

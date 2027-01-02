@@ -13,6 +13,8 @@ from decimal import Decimal
 from typing import Any, Iterable, Iterator, Mapping, Optional
 
 MISMATCH_CODE = "NARRATIVE_MISMATCH"
+# Of the 176 texts kept in 2026 the whole ones had 1,750 characters or more; the others stopped after the first part, below 1,000
+LEAST_CHARACTERS = 1200
 
 _NUMBER = r"[-−+]?\s?\$?\d[\d,]*(?:\.\d+)?"
 _FIGURE = re.compile(rf"(?<![\w.,/$-]){_NUMBER}")
@@ -103,15 +105,15 @@ _NO_TRADES = re.compile(
 )
 _OUTSIDE_PLANS = re.compile(r"นอก|ดุลยพินิจ|สมัครใจ|ล่วงหน้า|10b5|discretionary|unplanned|outside", re.I)
 
-_SALES = re.compile(r"ขาย|\bs(?:old|ales?|elling)\b", re.I)
 _THAI, _LATIN = re.compile(r"[ก-๙]"), re.compile(r"[A-Za-z]")
 _LEAST_THAI = Decimal("0.4")  # of the letters; the Thai texts of 2026 had 0.72 to 0.83
-_ONE_OFF = re.compile(r"ครั้งเดียว|กำไรพิเศษ|รายการพิเศษ|ไม่เกิดซ้ำ|one[\s-]?(?:off|time)|non-?recurring", re.I)
-_CYCLE = re.compile(r"วัฏจักร|cycl", re.I)
 _CALLED_CYCLICAL = re.compile(r"(?:หุ้น|ธุรกิจ|บริษัท)วัฏจักร|cyclical\s+(?:stock|business|company)", re.I)
 _CALLED_A_HIGH = re.compile(r"peak[\s-]*earnings|กับดักกำไร|(?:กำไร|วัฏจักร)(?:(?!ราคา)[^.\n]){0,30}(?:จุดสูงสุด|ช่วงสูงสุด|พีค)", re.I)
-_RAW_STATE = re.compile(r"(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded", re.I)
-_CODE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?::[A-Za-z_]+)?")  # the name of a field or a flag
+_CODE = re.compile(r"[`'‘“\"]?(?<![A-Za-z0-9_])(?P<code>[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?::[A-Za-z_]+)?)[`'’”\"]?")  # the name of a field or a flag
+_SYSTEM_WORDS = tuple((re.compile(words, re.I), thai) for words, thai in (
+    (r"\babove usual\b", "สูงกว่าปกติ"), (r"\bbelow usual\b", "ต่ำกว่าปกติ"), (r"\bnear usual\b", "ใกล้ระดับปกติ"),
+    (r"\bvalues? disagree\b", "มูลค่าสองแบบขัดกัน"), (r"\bhard-?coded\b", "ค่าคงที่"),
+))
 _SYSTEM_ASIDE = re.compile(r"\s*\((?=[^()]*(?:(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded|[A-Z]{3,}_[A-Z]))[^()ก-๙0-9]*\)", re.I)
 _OF_THE_SECTOR = re.compile(r"ค่าเฉลี่ย[^\d\n]{0,15}(?:กลุ่ม|อุตสาหกรรม)[^\d\n]{0,40}(\d[\d.]*)\s*%")
 _UPSIDE_THEN_VALUE = re.compile(r"(?P<upside>\d[\d.]*)\s*%[^\d\n]{0,20}(?:เทียบ|จากมูลค่า|from|versus|vs)[^\d\n]{0,50}(?P<value>\d[\d,.]*)", re.I)
@@ -147,15 +149,10 @@ _CALLED_PROFIT = re.compile(r"(?:กำไรต่อหุ้น|กำไร�
 _CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
 _AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)
-_BELOW_ALREADY = re.compile(
-    r"(?:หลุด|ต่ำกว่า|ใต้)(?:[^.\n]|\.(?=\d)){0,60}แล้ว|(?:ได้|เพิ่ง)หลุด|(?:ราคา|หุ้น)[^.\n]{0,40}อยู่(?:ต่ำกว่า|ใต้)แนวรับ|already\s+(?:below|broke)", re.I
-)
 _SUPPORT_BROKEN = re.compile(r"หลุด(?:ต่ำกว่า)?แนวรับ(?:[^.\n]|\.(?=\d)){0,40}แล้ว|(?:ได้|เพิ่ง)หลุด(?:ต่ำกว่า)?แนวรับ")
 _WOULD = re.compile("จะ")
-_LARGE_SALES = Decimal(10_000_000)  # outside plans made in advance, in 90 days
 
 _NO_DCF_FLAGS = ("negative_fcf_dcf_unavailable:dcf", "beta_unavailable_dcf_unavailable:dcf")
-_WEAK_DCF_FLAG = "non_actionable_dcf:valuation"
 _NO_DEBT_FLAG = "missing_debt_quality_data:debt_quality"
 _WAITING_STANCES = ("HOLD_WAIT", "REDUCE", "INSUFFICIENT_DATA")
 _NO_BUY_HINTS = ("WAIT_DO_NOT_ENTER", "TRIM_OVERWEIGHT")
@@ -201,87 +198,72 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_buy_against_stance(text, figures),
         *_safety_without_value(text, figures),
         *_no_insider_trades(text, figures),
+        *_support_not_broken(text, figures),
+        *_upside_to_the_target(text, _section(figures, "reverse_dcf_result")),
     ]
     return list(dict.fromkeys(found))
 
 
-def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
-    """What is worth one rewrite but, unlike a contradiction, does not make the text wrong: it is never hidden for these."""
+def _upside_to_the_target(text: str, valuation: Mapping[str, Any]) -> Iterator[str]:
+    for prefix in ("", "alternative_"):
+        upside, target = (_decimal(valuation.get(f"{prefix}{name}")) for name in ("upside_12m_pct", "target_price_12m"))
+        if upside is None or target is None:
+            continue
+        for match in _UPSIDE_THEN_VALUE.finditer(text):
+            said, value = (Decimal(match.group(name).replace(",", "").rstrip(".")) for name in ("upside", "value"))
+            is_upside = re.search(r"upside|อัพไซด์|ส่วนต่าง", text[max(0, match.start() - 40):match.start()], re.I)
+            if is_upside and abs(value - target) <= Decimal("0.01") and abs(said - abs(upside)) > Decimal("0.5"):
+                yield f"Upside ถึงราคาเป้าหมาย {target:,.2f} คือ {upside:,}% ไม่ใช่ {said:,}%"
+
+
+def _support_not_broken(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    plan = _section(figures, "tactical_setup")
+    price, *supports = (_decimal(plan.get(key)) for key in ("current_price", "key_support_level", "invalidation_stop_loss"))
+    known = [level for level in supports if level is not None]
+    if price is not None and known and price >= max(known) and next(_claims(_SUPPORT_BROKEN, text, (_DENIED, 20, 0), (_WOULD, 20, 0)), None):
+        yield f"ข้อความบอกว่าราคาหลุดแนวรับแล้ว แต่ราคา {price:,.2f} ยังสูงกว่าแนวรับ {max(known):,.2f} ให้เขียนว่ายังไม่หลุด"
+
+
+def find_remarks(text: str, figures: Mapping[str, Any]) -> list[str]:
+    """What a reader is told beside the text. None of it is worth asking the AI again."""
     found = []
-    thai, latin = len(_THAI.findall(text)), len(_LATIN.findall(text))
-    if thai + latin and Decimal(thai) / (thai + latin) < _LEAST_THAI:
-        found.append("ข้อความส่วนใหญ่ไม่ใช่ภาษาไทย ให้เขียนใหม่เป็นภาษาไทยทั้งหมด (คงไว้เฉพาะศัพท์การเงิน)")
-    without_gain = _decimal(_section(figures, "operating_margin_without_one_off_gain").get("value_pct"))
-    if without_gain is not None and not _ONE_OFF.search(text):
-        found.append(
-            f"ไม่ได้บอกว่างบมีกำไรครั้งเดียวรวมอยู่ และระบบหักออกก่อนคิดมูลค่าแล้ว (อัตรากำไรที่ใช้คือ {without_gain:,}%) ให้เพิ่มเข้าไป"
-        )
-    if _section(figures, "reverse_dcf_result").get("intrinsic_value_at_peak_margin") is not None and not _CYCLE.search(text):
-        found.append("ไม่ได้บอกว่าเป็นหุ้นวัฏจักรที่อัตรากำไรตอนนี้สูงกว่าค่ากลางมาก และระบบใช้ค่ากลางคิดมูลค่า ให้เพิ่มเข้าไป")
-    if _section(figures, "cyclical_business").get("profit_now") in ("above_usual", "below_usual") and not _CYCLE.search(text):
-        found.append("ไม่ได้บอกว่าเป็นหุ้นวัฏจักรและกำไรตอนนี้ต่างจากระดับปกติมาก จึงใช้ P/E ตอนนี้ตัดสินว่าถูกหรือแพงไม่ได้ ให้เพิ่มเข้าไป")
-    tactical = _section(figures, "tactical_setup")
-    if tactical.get("pullback_entry_status") == "below_stop" and not _BELOW_ALREADY.search(text):
-        stop, price = (_decimal(tactical.get(key)) for key in ("invalidation_stop_loss", "current_price"))
-        if stop is not None and price is not None:
-            found.append(
-                f"ราคา {price:,.2f} หลุดแนวรับสำคัญ {stop:,.2f} ไปแล้ว ให้เขียนตรงๆ ว่าหลุดแล้ว ห้ามเขียนเหมือนเป็นเรื่องที่อาจเกิดขึ้น"
-            )
-    elif tactical.get("pullback_entry_status"):
-        price, *supports = (_decimal(tactical.get(key)) for key in ("current_price", "key_support_level", "invalidation_stop_loss"))
-        known = [level for level in supports if level is not None]
-        if price is not None and known and price >= max(known) and next(_claims(_SUPPORT_BROKEN, text, (_DENIED, 20, 0), (_WOULD, 20, 0)), None):
-            found.append(f"ข้อความบอกว่าราคาหลุดแนวรับแล้ว แต่ราคา {price:,.2f} ยังสูงกว่าแนวรับ {max(known):,.2f} ให้เขียนว่ายังไม่หลุด")
-    found += _wording(text, figures)
-    found += _upside_of_another_value(text, _section(figures, "reverse_dcf_result"))
-    insiders = _section(figures, "insider_conviction")
-    count, value = (_decimal(insiders.get(key)) or 0 for key in ("unflagged_s_count_90d", "unflagged_s_value_usd"))
-    if value >= _LARGE_SALES and not any(
-        _SALES.search(_near(text, match, 80, 80)) for match in _INSIDERS.finditer(text)
-    ):
-        found.append(f"ไม่ได้พูดถึงคนในบริษัทที่ขายหุ้นนอกแผนล่วงหน้า {count} รายการ รวม {_amount(value)}ดอลลาร์ใน 90 วัน ให้เพิ่มเข้าไป")
-    basis = _section(_section(figures, "reverse_dcf_result"), "bank_value_basis")
-    on_average = _decimal(basis.get("value_on_average_roe"))
-    if basis.get("values_disagree") and on_average is not None and f"{on_average:,.2f}" not in text:
-        found.append(
-            f"ไม่ได้บอกว่าถ้าใช้กำไรเฉลี่ย 3 ปี มูลค่าคือ {on_average:,.2f} ซึ่งอยู่คนละฝั่งของราคา จึงยังสรุปไม่ได้ว่าถูกหรือแพง ให้เพิ่มเข้าไป"
-        )
-    if _NO_DEBT_FLAG in (figures.get("data_quality_flags") or ()) and next(_claims(_FINE_DEBT, text), None):
-        found.append("ข้อความบอกว่าหนี้ไม่น่ากังวล แต่ระบบไม่มีข้อมูลคุณภาพหนี้ของหุ้นนี้ ให้บอกว่าไม่มีข้อมูลแทน")
-    counts = {n for n in _values(insiders, (
-        "open_market_p_count_90d", "open_market_s_count_90d", "rule_10b5_1_s_count_90d", "unflagged_s_count_90d",
-    )) if n > 1}
-    for match in re.finditer(r"(\d[\d,]*)\s*ราย(?!การ|ได้|ไตรมาส|ปี|วัน|เดือน)", text):
-        if Decimal(match.group(1).replace(",", "")) in counts and _INSIDERS.search(_near(text, match, 60, 40)):
-            found.append(f"“{match.group()}” เป็นจำนวนรายการซื้อขาย ไม่ใช่จำนวนคน ให้เขียนว่า {match.group(1)} รายการ")
-    return list(dict.fromkeys(found))
-
-
-def _wording(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
-    """A high is known only once it has passed, a margin is no profit, and only the system calls a stock cyclical."""
     if match := next(_claims(_CALLED_A_HIGH, text, (_DENIED, 15, 0)), None):
-        yield f"“{match.group()}” ฟังเหมือนรู้ว่ากำไรถึงจุดสูงสุดแล้ว ซึ่งยังไม่มีใครรู้ ให้เขียนว่ากำไรหรืออัตรากำไรสูงกว่าปกติแทน"
-    if codes := list(dict.fromkeys(_CODE.findall(without_system_words(text)))):
-        yield f"{', '.join(codes)} เป็นรหัสภายในของระบบ ให้ตัดออกและเขียนความหมายเป็นคำไทย"
-    if match := _RAW_STATE.search(without_system_words(text)):
-        yield f"“{match.group()}” เป็นคำของระบบ ให้เขียนเป็นคำไทยที่คนทั่วไปเข้าใจ"
+        found.append(f"“{match.group()}” เป็นความเห็นของ AI ยังไม่มีใครรู้ว่ากำไรถึงจุดสูงสุดแล้วหรือไม่")
     for match in _claims(_CAPITAL, text, (_DENIED, 20, 40)):
         if not any(letter.isdigit() for letter in _near(text, match, 0, 50)):  # with a figure it comes from the news
-            yield f"“{match.group()}” ไม่มีอยู่ในข้อมูลที่ส่งให้ ห้ามใช้สรุปว่าธนาคารมั่นคง ให้ตัดออกหรือบอกว่าไม่มีข้อมูล"
+            found.append(f"ระบบไม่มีข้อมูล “{match.group()}” ที่ AI พูดถึง")
             break
     kpis = _section(figures, "sector_kpis").get("kpis") or ()
     own = [value for kpi in kpis if (value := _decimal(kpi.get("value"))) is not None]
     for match in _OF_THE_SECTOR.finditer(text):
         if Decimal(match.group(1).rstrip(".")) in own:
-            yield f"{match.group(1)}% เป็นค่าของบริษัทนี้เอง ไม่ใช่ค่าเฉลี่ยของกลุ่ม ให้แก้ให้ถูก"
+            found.append(f"{match.group(1)}% เป็นค่าของบริษัทนี้เอง ไม่ใช่ค่าเฉลี่ยของกลุ่ม")
     valuation = _section(figures, "reverse_dcf_result")
     is_known = _section(figures, "cyclical_business") or valuation.get("company_archetype") == "cyclical" or valuation.get("is_mid_cycle_normalized")
     if not is_known and next(_claims(_CALLED_CYCLICAL, text, (_DENIED, 15, 0)), None):
-        yield "ข้อความเรียกหุ้นนี้ว่าหุ้นวัฏจักร แต่ระบบไม่มีข้อมูลนั้น ให้เขียนถึงกำไรหรือความเสี่ยงจากตัวเลขที่มีโดยไม่เรียกแบบนี้"
+        found.append("AI เรียกหุ้นนี้ว่าหุ้นวัฏจักรเอง ระบบไม่มีข้อมูลนั้น")
     margin = _decimal(valuation.get("reported_ebit_margin_pct"))
     for match in _PROFIT_IN_PERCENT.finditer(text):
         if margin is not None and abs(Decimal(match.group(1).rstrip(".")) - margin) <= Decimal("0.5"):
-            yield f"“{match.group()}” คืออัตรากำไรจากการดำเนินงาน ไม่ใช่กำไร ให้เรียกให้ถูก"
+            found.append(f"“{match.group()}” คืออัตรากำไรจากการดำเนินงาน ไม่ใช่กำไร")
+    if _NO_DEBT_FLAG in (figures.get("data_quality_flags") or ()) and next(_claims(_FINE_DEBT, text), None):
+        found.append("AI บอกว่าหนี้ไม่น่ากังวล แต่ระบบไม่มีข้อมูลคุณภาพหนี้ของหุ้นนี้")
+    return list(dict.fromkeys([*found, *_upside_of_another_value(text, valuation)]))
+
+
+def text_notes(analysis: str, summary: str, figures: Mapping[str, Any]) -> list[str]:
+    """What stands beside a text that is shown."""
+    left_out = ["บทวิเคราะห์นี้ไม่ครบทุกหัวข้อ"] if is_incomplete(analysis) else []
+    return left_out + find_remarks(f"{analysis}\n{summary}", figures)
+
+
+def is_incomplete(text: str) -> bool:
+    return len(text.strip()) < LEAST_CHARACTERS
+
+
+def is_mostly_thai(text: str) -> bool:
+    thai, latin = len(_THAI.findall(text)), len(_LATIN.findall(text))
+    return not thai + latin or Decimal(thai) / (thai + latin) >= _LEAST_THAI
 
 
 def _upside_of_another_value(text: str, valuation: Mapping[str, Any]) -> Iterator[str]:
@@ -296,20 +278,28 @@ def _upside_of_another_value(text: str, valuation: Mapping[str, Any]) -> Iterato
         for match in (*_UPSIDE_THEN_VALUE.finditer(text), *_VALUE_THEN_UPSIDE.finditer(text)):
             said, value = (Decimal(match.group(name).replace(",", "").rstrip(".")) for name in ("upside", "value"))
             if abs(said - abs(upside)) <= Decimal("0.1") and abs(value - today) <= Decimal("0.01"):
-                yield f"{upside:,}% เทียบกับราคาเป้าหมาย 12 เดือนที่ {target:,.2f} ไม่ใช่มูลค่าวันนี้ที่ {today:,.2f} ให้แก้ให้ตรงคู่"
+                yield f"{upside:,}% เทียบกับราคาเป้าหมาย 12 เดือนที่ {target:,.2f} ไม่ใช่มูลค่าวันนี้ที่ {today:,.2f}"
                 break
 
 
-def without_system_words(text: str) -> str:
-    """Names of the system in brackets after the Thai words, which the AI keeps adding whatever it is told."""
-    return _SYSTEM_ASIDE.sub("", text)
+def tidy_text(text: str, words: Mapping[str, str]) -> str:
+    """Slips that need no AI: names of the system become Thai (``words`` holds those of the flags) or go, and trades are no people."""
+    def _in_words(match: re.Match[str]) -> str:
+        code = match.group("code")
+        return words.get(code) or next((thai for flag, thai in words.items() if flag.split(":")[0] == code), "")
+
+    text = _SYSTEM_ASIDE.sub("", text)
+    text = _CODE.sub(_in_words, text)
+    for pattern, thai in _SYSTEM_WORDS:
+        text = pattern.sub(thai, text)
+    text = re.sub(r"(\d)\s*ราย(?!การ|ได้|ไตรมาส|ปี|วัน|เดือน)", lambda m: f"{m.group(1)} รายการ" if _INSIDERS.search(_near(text, m, 60, 40)) else m.group(), text)
+    return re.sub(r" {2,}", " ", text)
 
 
-def uses_missing_dcf(text: str, figures: Mapping[str, Any]) -> Optional[str]:
-    """"missing" or "weak" when the text leans on a DCF value the system does not have or trust."""
+def uses_missing_dcf(text: str, figures: Mapping[str, Any]) -> bool:
+    """The text leans on a DCF value the system could not work out."""
     flags = figures.get("data_quality_flags") or ()
-    kind = "missing" if any(f in flags for f in _NO_DCF_FLAGS) else "weak" if _WEAK_DCF_FLAG in flags else None
-    return kind if kind and next(_claims(_DCF_VALUE, text, (_DENIED, 30, 0)), None) else None
+    return any(f in flags for f in _NO_DCF_FLAGS) and next(_claims(_DCF_VALUE, text, (_DENIED, 30, 0)), None) is not None
 
 
 def _walk(data: Any, key: str = "") -> Iterator[tuple[str, Any]]:

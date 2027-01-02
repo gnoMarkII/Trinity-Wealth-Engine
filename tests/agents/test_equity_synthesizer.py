@@ -11,15 +11,16 @@ def test_equity_synthesizer_prompt_harness_renders_properly():
     """ตรวจสอบว่า prompt harness โหลด SKILL.md และ HUMAN.md ได้สมบูรณ์ โดยไม่เกิด Mustache format error"""
     harness = get_harness("equity_synthesizer")
     system_prompt = harness.get_system_prompt()
-    assert "Synthesizer" in system_prompt
-    assert "Data Quality & Confidence Analysis" in system_prompt
+    assert "narrative_analysis" in system_prompt and "data_quality_flags" in system_prompt
+    assert len(system_prompt) < 4000  # a new slip belongs in narrative_check.py, not in another rule here
 
     human_content = harness.get_skill_text(
         "HUMAN.md",
         quant_json='{"ticker": "AAPL", "data_quality_flags": ["hardcoded_us_risk_free:dcf"]}',
+        facts="- ราคาสูงกว่าจุดซื้อ",
         narrative_json='{"market_sentiment": "bullish"}',
     )
-    assert "Quant Signals" in human_content
+    assert "{{" not in human_content and "ราคาสูงกว่าจุดซื้อ" in human_content
     assert "AAPL" in human_content
     assert "hardcoded_us_risk_free:dcf" in human_content
     assert "bullish" in human_content
@@ -61,9 +62,12 @@ def test_invoke_equity_synthesizer_calls_retry_layer_correctly(mock_invoke_with_
         narrative_json=narrative.model_dump_json(),
     )
 
-    assert res.narrative_analysis == expected_output.narrative_analysis
+    assert res.narrative_analysis == expected_output.narrative_analysis.replace("hardcoded_us_risk_free:dcf", "ใช้อัตราดอกเบี้ย Risk-Free อ้างอิง (4.25%)")
     assert res.base_case_summary == expected_output.base_case_summary
     mock_invoke_with_retry.assert_called_once()
     kwargs = mock_invoke_with_retry.call_args.kwargs
+    sent = kwargs["messages"][1]["content"]
+    assert "hardcoded_us_risk_free" not in sent and "Risk-Free" in sent  # the AI reads words, the checker codes
+    assert kwargs["observable_registry"]["quant_data"]["data_quality_flags"][0] == "hardcoded_us_risk_free:dcf"
     assert kwargs["output_schema"] == EquityNarrativeOutput
     assert kwargs["agent_name"] == "equity_synthesizer"

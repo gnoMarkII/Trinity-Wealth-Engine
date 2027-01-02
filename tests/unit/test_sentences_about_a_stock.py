@@ -6,6 +6,7 @@ Put a sentence here whenever a check was wrong about it, or missed it.
 import pytest
 
 from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
+from core.equity_analytics.narrative_check import find_remarks
 from schemas.micro_quant_schemas import EquityNarrativeOutput
 from scripts.check_ai_writing import problems_of
 from validators.equity_verifier import EquityVerificationResult
@@ -61,7 +62,6 @@ WRONG = [
     ("บริษัทนี้เป็นหุ้นวัฏจักร กำไรตอนนี้สูงกว่าค่าเฉลี่ย", "ระบบไม่มีข้อมูลนั้น"),
     ("หุ้นนี้ราคาต่ำกว่ามูลค่าที่แท้จริงจึงเป็น Undervalued", "overvalued"),
     ("ROE ของบริษัทเทียบกับค่าเฉลี่ยของกลุ่มธนาคารที่ 13.5%", "13.5"),
-    ("ระบบให้สถานะ action_stance เป็นถือหรือรอ", "action_stance"),
     ("กำไรต่อหุ้นจะเปลี่ยนแปลง 3.45 ดอลลาร์ต่อทุกๆ 1% ของอัตรากำไรที่เปลี่ยนไป", "ไม่ใช่กำไรต่อหุ้น"),
     ("EPS จะลดลง 9.35 ดอลลาร์เมื่อ Yield ขึ้น 1%", "ไม่ใช่กำไรต่อหุ้น"),
     ("แม้จะยังไม่ถึงเกณฑ์ 15% แต่ราคาตลาดปัจจุบันยังคงต่ำกว่าจุดซื้อที่เผื่อความปลอดภัยไว้ 15% ที่ 76.97 ดอลลาร์", "เขียนกลับข้าง"),
@@ -70,12 +70,13 @@ WRONG = [
     ("ราคาปัจจุบันที่ 120.00 ดอลลาร์ สูงกว่าแนวต้านที่ 131.75 ดอลลาร์", "เขียนกลับข้าง"),
     ("ราคาปัจจุบันต่ำกว่าเส้นค่าเฉลี่ย 50 วันและ 200 วัน", "117.30"),
     ("ราคาปัจจุบันอยู่ในโซนเข้าซื้อ (Buy Zone) ตามเกณฑ์", "ไม่ได้อยู่ใน"),
+    ("Upside 12 เดือนอยู่ที่ประมาณ -32.73% เมื่อเทียบกับราคาเป้าหมายที่ 97.32 ดอลลาร์", "ไม่ใช่ 32.73%"),
 ]
 
 
 def _issues(sentence):
     text = EquityNarrativeOutput(narrative_analysis=sentence + THE_REST, base_case_summary="ถือหรือรอราคาที่ดีกว่านี้ก่อน")
-    return EquityVerificationResult.from_narrative(text, SENT).issues
+    return EquityVerificationResult.from_narrative(text, SENT).issues + find_remarks(f"{sentence}\n{text.base_case_summary}", SENT)
 
 
 @pytest.mark.parametrize("sentence", RIGHT)
