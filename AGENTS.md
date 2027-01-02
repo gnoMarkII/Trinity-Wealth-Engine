@@ -65,6 +65,7 @@ flowchart TD
 4. **No Direct Commit in DAOs:** Never invoke `.commit()` inside repositories or DAOs.
 5. **Bookkeeper Agent Decommissioned:** Legacy `bookkeeper_agent.py` is removed; all portfolio accounting and advisory are managed deterministically via `PortfolioService` & `PortfolioAdvisoryService`.
 6. **Single-Brain Manager Architecture:** Hermes (`manager_chat_service.py`) is the only Manager. Background research flows (`research_swarm_flow.py`) use deterministic Python dispatchers (`classify_research_tasks`), never redundant LLM routers.
+7. **No Prompt Patching:** Never add a prohibition to a prompt because of one odd AI sentence. Hand the AI a fact written by code, extend the checker, tidy it in code, or show a note (see CLAUDE.md 6.3).
 
 ---
 

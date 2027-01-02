@@ -160,7 +160,18 @@
 * **Tool Error Handling:** ฟังก์ชัน `@tool` (Interface Layer) **ห้ามปล่อย Exception ทะลุกลับหา LLM** ให้ Catch และ Return เป็น Error String (เช่น `"Error: ..."` หรือ `validation_error(...)`) เพื่อให้ LLM เกิด Self-Correction Loop
 * **Centralized Model Registry:** ห้าม Hardcode ชื่อโมเดล ให้ดึงผ่าน `core.model_registry` (`get_model_name(...)` / `REGISTRY[...]`) เสมอ
 
-### 6.3 Communication & Logging Standards
+### 6.3 คุมข้อความที่ AI เขียน: โค้ดรับประกันข้อเท็จจริง, Prompt มีแต่หลักสำคัญ
+* **ห้ามเพิ่มข้อห้ามใน Prompt เพราะเจอประโยคแปลกทีละประโยค** ให้เลือกทางแก้ตามลำดับนี้:
+  1. AI หยิบตัวเลขผิดหรือมองข้าม → ให้โค้ดเขียนเป็นข้อเท็จจริงภาษาไทยส่งให้ตรงๆ (หุ้น: `core/equity_analytics/reader_notes.py`) และอ่านถ้อยคำซ้ำว่าชวนเข้าใจผิดไหม
+  2. ข้อความขัดกับตัวเลข → เพิ่มในตัวตรวจ (หุ้น: `find_mismatches` ใน `core/equity_analytics/narrative_check.py`)
+  3. รหัสของระบบหรือคำผิดเล็กน้อย → ให้โค้ดแก้เอง (`tidy_text`)
+  4. เรื่องที่ผู้อ่านควรรู้แต่ไม่ผิด → แสดงเป็นหมายเหตุ (`find_remarks`) นอกนั้นปล่อยไว้
+* **สั่ง AI เขียนใหม่เฉพาะเมื่อ** ข้อความขัดกับตัวเลขหรือใช้ไม่ได้ (สั้นเกินไป, ไม่ใช่ภาษาไทย) เพราะทุกครั้งมีค่าใช้จ่าย
+* **เรื่องที่ผู้อ่านพลาดไม่ได้** ต้องให้โค้ดแสดงบนหน้าเว็บเอง ห้ามหวังว่า AI จะพูดถึง
+* **ตัวตรวจใหม่ทุกตัว** ต้องมีทั้งประโยคผิดและประโยคถูกใน `tests/unit/test_sentences_about_a_stock.py` เพื่อกันเตือนผิด
+* **ก่อนเรียก AI จริง** ให้รัน `.venv\Scripts\python scripts/check_ai_writing.py` (ไม่มีค่าใช้จ่าย) และถ้าแก้ Prompt ให้เทียบของเก่ากับของใหม่บนหุ้นชุดเดียวกันแล้วอ่านผลเองก่อนใช้
+
+### 6.4 Communication & Logging Standards
 * **Prefix Token Structure:** ข้อความ Log และ Agent Communication ต้องกวาดสายตาเข้าใจง่าย (Scannable) และ Parse สะดวก คั่นด้วย ` | `:
   ```text
   [ACTION] | [KEY_DELTA_OR_METRIC] | [CURRENT_CONTEXT_STATUS]
