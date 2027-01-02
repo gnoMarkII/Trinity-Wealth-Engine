@@ -321,6 +321,10 @@ def test_damodaran_synthetic_credit_rating_engine():
     assert r_nc == "AAA"
     assert spread_nc == 60.0
     assert kd_nc == 4.60
+    assert icr_nc is None
+    for interest, debt in ((None, 0.0), (0.0, 100.0), (None, 100.0)):  # once shown as billions of times
+        rating, icr, _, _ = calculate_synthetic_credit_rating(ebit=3e9, interest_expense=interest, total_debt=debt, risk_free_rate_pct=4.00)
+        assert (rating, icr) == ("AAA", None)
 
     # 3. BBB Investment Grade
     r_bbb, icr_bbb, spread_bbb, kd_bbb = calculate_synthetic_credit_rating(ebit=27.0, interest_expense=10.0, total_debt=100.0, risk_free_rate_pct=4.25)

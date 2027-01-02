@@ -116,12 +116,13 @@ _SYSTEM_ASIDE = re.compile(r"\s*\((?=[^()]*(?:(?:above|below|near)[\s_]usual|val
 _OF_THE_SECTOR = re.compile(r"ค่าเฉลี่ย[^\d\n]{0,15}(?:กลุ่ม|อุตสาหกรรม)[^\d\n]{0,40}(\d[\d.]*)\s*%")
 _UPSIDE_THEN_VALUE = re.compile(r"(?P<upside>\d[\d.]*)\s*%[^\d\n]{0,20}(?:เทียบ|จากมูลค่า|from|versus|vs)[^\d\n]{0,50}(?P<value>\d[\d,.]*)", re.I)
 _VALUE_THEN_UPSIDE = re.compile(
-    r"(?P<value>\d[\d,.]*)[^\d\n]{0,40}(?:upside|อัพไซด์)[^\d\n]{0,20}(?:12\s*เดือน)?[^\d\n]{0,20}(?P<upside>\d[\d.]*)\s*%", re.I
+    r"(?P<value>\d[\d,.]*)[^\d\n]{0,20}(?:คิดเป็น|ซึ่งให้|สะท้อน|เท่ากับ)[^\d\n]{0,15}(?:upside|อัพไซด์)[^\d\n]{0,20}(?:12\s*เดือน)?[^\d\n]{0,20}"
+    r"(?P<upside>\d[\d.]*)\s*%(?![^\d\n]{0,30}เป้าหมาย)", re.I
 )
 _MONEY_PER_SHARE = (
     "growth_delta_per_1pct", "margin_delta_per_1pct", "macro_yield_shock_50bps_delta", "macro_yield_shock_100bps_delta",
 )
-_ABOUT_A_CHANGE = re.compile(r"delta|sensitiv|shock|อ่อนไหว|กระทบ|ส่งผล|bps|พันธบัตร|yield|(?:ทุก|ต่อ)\S{0,4}\s*1(?:\.0+)?\s*%", re.I)
+_ABOUT_A_CHANGE = re.compile(r"delta|sensitiv|shock|อ่อนไหว|กระทบ|ส่งผล|bps|พันธบัตร|yield|มูลค่า(?:หุ้น)?(?:จะ)?(?:เปลี่ยน|ลดลง|เพิ่มขึ้น)|(?:ทุก|ต่อ)\S{0,4}\s*1(?:\.0+)?\s*%", re.I)
 _CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
 _AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)

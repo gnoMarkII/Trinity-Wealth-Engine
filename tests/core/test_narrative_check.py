@@ -213,6 +213,8 @@ def test_a_figure_of_the_company_is_no_average_of_its_sector():
     ("มูลค่า 75.00 ดอลลาร์ และราคาเป้าหมาย 12 เดือนที่ 80.00 ดอลลาร์ ซึ่งให้ Upside -20.0%", False),
     ("Upside 12 เดือนที่ -20.0% จากราคาปัจจุบัน 100.00 ดอลลาร์ โดยมูลค่าวันนี้คือ 75.00 ดอลลาร์", False),
     ("ราคาสูงกว่ามูลค่า 25% เมื่อเทียบกับมูลค่าที่ 75.00 ดอลลาร์", False),
+    ("ราคาสูงกว่ามูลค่าที่ 75.00 ดอลลาร์ อย่างมีนัยสำคัญ โดยมี Upside 12 เดือนที่ -20.0%", False),
+    ("มูลค่า 75.00 ดอลลาร์ คิดเป็น Upside -20.0% เมื่อเทียบกับราคาเป้าหมาย 80.00 ดอลลาร์", False),
 ])
 @pytest.mark.parametrize("prefix", ["", "alternative_"])
 def test_the_upside_belongs_to_the_target_in_12_months(text, is_wrong, prefix):

@@ -89,7 +89,7 @@ export function WaccInspectorModal({ isOpen, onClose, dcf, reverseDcf }: WaccIns
                       <span className="font-mono font-bold text-slate-800">
                         {(reverseDcf?.interest_coverage_ratio ?? dcf?.interest_coverage_ratio) != null
                           ? `${(reverseDcf?.interest_coverage_ratio ?? dcf?.interest_coverage_ratio)?.toFixed(1)}x`
-                          : 'N/A (Net Cash)'}
+                          : 'ไม่มีข้อมูลดอกเบี้ยจ่าย'}
                       </span>
                     </div>
                     <div>

@@ -133,13 +133,14 @@ def calculate_synthetic_credit_rating(
 
     Formula: ICR = EBIT / max(1.0, |interest_expense|)
     Returns: (rating, interest_coverage_ratio, spread_bps, synthetic_kd_pct)
+    Without interest there is no ratio to show, only the rating.
     """
     if total_debt <= 0 or (interest_expense is not None and interest_expense <= 0 and ebit is not None and ebit > 0):
         # Unlevered / Net Cash structure
         spread_bps = 60.0
         synthetic_kd = round(risk_free_rate_pct + 0.60, 2)
-        icr = round(ebit / 1.0, 2) if (ebit is not None and ebit > 0) else None
-        return "AAA", icr, spread_bps, synthetic_kd
+        pays = ebit is not None and ebit > 0 and bool(interest_expense) and abs(interest_expense) >= 1.0
+        return "AAA", round(ebit / abs(interest_expense), 2) if pays else None, spread_bps, synthetic_kd
 
     if ebit is None or ebit <= 0:
         spread_bps = 750.0
@@ -172,7 +173,7 @@ def calculate_synthetic_credit_rating(
         rating, spread_bps = "CCC / Distressed", 750.0
 
     synthetic_kd = round(risk_free_rate_pct + (spread_bps / 100.0), 2)
-    return rating, icr, spread_bps, synthetic_kd
+    return rating, icr if interest_expense else None, spread_bps, synthetic_kd
 
 
 def find_rates(given: ValueInputs) -> Rates:

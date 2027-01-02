@@ -88,6 +88,13 @@ def test_yield_shock_is_money_per_share_not_percent():
     assert "Target Price Change if 10Y Yield +50bps: `$-0.77`, +100bps: `$-1.47`" in text
 
 
+def test_no_interest_means_no_coverage():
+    used = {"intrinsic_value_today": 20.0, "synthetic_credit_rating": "AAA", "interest_coverage_ratio": None}
+    snapshot = _snapshot(reverse_dcf_result=used, interest_coverage=None)
+    for text in (format_latest_analysis(snapshot), format_financials(snapshot)):
+        assert "Nonex" not in text
+
+
 def test_waterfall_and_time_come_from_the_analysis():
     text = format_latest_analysis(_snapshot(
         composite_score=62.5,
