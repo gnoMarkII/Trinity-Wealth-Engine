@@ -108,8 +108,12 @@ _THAI, _LATIN = re.compile(r"[ก-๙]"), re.compile(r"[A-Za-z]")
 _LEAST_THAI = Decimal("0.4")  # of the letters; the Thai texts of 2026 had 0.72 to 0.83
 _ONE_OFF = re.compile(r"ครั้งเดียว|กำไรพิเศษ|รายการพิเศษ|ไม่เกิดซ้ำ|one[\s-]?(?:off|time)|non-?recurring", re.I)
 _CYCLE = re.compile(r"วัฏจักร|cycl", re.I)
+_CALLED_CYCLICAL = re.compile(r"(?:หุ้น|ธุรกิจ|บริษัท)วัฏจักร|cyclical\s+(?:stock|business|company)", re.I)
 _CALLED_A_HIGH = re.compile(r"peak[\s-]*earnings|กับดักกำไร|(?:กำไร|วัฏจักร)(?:(?!ราคา)[^.\n]){0,30}(?:จุดสูงสุด|ช่วงสูงสุด|พีค)", re.I)
-_RAW_STATE = re.compile(r"(?:above|below|near)[\s_]usual", re.I)
+_RAW_STATE = re.compile(r"(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded", re.I)
+_SYSTEM_ASIDE = re.compile(r"\s*\((?=[^()]*(?:(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded|[A-Z]{3,}_[A-Z]))[^()ก-๙0-9]*\)", re.I)
+_OF_THE_SECTOR = re.compile(r"ค่าเฉลี่ย[^\d\n]{0,15}(?:กลุ่ม|อุตสาหกรรม)[^\d\n]{0,40}(\d[\d.]*)\s*%")
+_CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
 _AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)
 _BELOW_ALREADY = re.compile(
@@ -195,7 +199,7 @@ def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
         known = [level for level in supports if level is not None]
         if price is not None and known and price >= max(known) and next(_claims(_SUPPORT_BROKEN, text, (_DENIED, 20, 0), (_WOULD, 20, 0)), None):
             found.append(f"ข้อความบอกว่าราคาหลุดแนวรับแล้ว แต่ราคา {price:,.2f} ยังสูงกว่าแนวรับ {max(known):,.2f} ให้เขียนว่ายังไม่หลุด")
-    found += _cycle_wording(text, figures)
+    found += _wording(text, figures)
     insiders = _section(figures, "insider_conviction")
     count, value = (_decimal(insiders.get(key)) or 0 for key in ("unflagged_s_count_90d", "unflagged_s_value_usd"))
     if value >= _LARGE_SALES and not any(
@@ -219,16 +223,34 @@ def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _cycle_wording(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
-    """A high is known only once it has passed, and a margin is no profit."""
+def _wording(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    """A high is known only once it has passed, a margin is no profit, and only the system calls a stock cyclical."""
     if match := next(_claims(_CALLED_A_HIGH, text, (_DENIED, 15, 0)), None):
         yield f"“{match.group()}” ฟังเหมือนรู้ว่ากำไรถึงจุดสูงสุดแล้ว ซึ่งยังไม่มีใครรู้ ให้เขียนว่ากำไรหรืออัตรากำไรสูงกว่าปกติแทน"
-    if match := _RAW_STATE.search(text):
-        yield f"“{match.group()}” เป็นคำของระบบ ให้เขียนเป็นคำไทยว่าสูงกว่า ใกล้ หรือต่ำกว่าปกติ"
-    margin = _decimal(_section(figures, "reverse_dcf_result").get("reported_ebit_margin_pct"))
+    if match := _RAW_STATE.search(without_system_words(text)):
+        yield f"“{match.group()}” เป็นคำของระบบ ให้เขียนเป็นคำไทยที่คนทั่วไปเข้าใจ"
+    for match in _claims(_CAPITAL, text, (_DENIED, 20, 40)):
+        if not any(letter.isdigit() for letter in _near(text, match, 0, 50)):  # with a figure it comes from the news
+            yield f"“{match.group()}” ไม่มีอยู่ในข้อมูลที่ส่งให้ ห้ามใช้สรุปว่าธนาคารมั่นคง ให้ตัดออกหรือบอกว่าไม่มีข้อมูล"
+            break
+    kpis = _section(figures, "sector_kpis").get("kpis") or ()
+    own = [value for kpi in kpis if (value := _decimal(kpi.get("value"))) is not None]
+    for match in _OF_THE_SECTOR.finditer(text):
+        if Decimal(match.group(1).rstrip(".")) in own:
+            yield f"{match.group(1)}% เป็นค่าของบริษัทนี้เอง ไม่ใช่ค่าเฉลี่ยของกลุ่ม ให้แก้ให้ถูก"
+    valuation = _section(figures, "reverse_dcf_result")
+    is_known = _section(figures, "cyclical_business") or valuation.get("company_archetype") == "cyclical" or valuation.get("is_mid_cycle_normalized")
+    if not is_known and next(_claims(_CALLED_CYCLICAL, text, (_DENIED, 15, 0)), None):
+        yield "ข้อความเรียกหุ้นนี้ว่าหุ้นวัฏจักร แต่ระบบไม่มีข้อมูลนั้น ให้เขียนถึงกำไรหรือความเสี่ยงจากตัวเลขที่มีโดยไม่เรียกแบบนี้"
+    margin = _decimal(valuation.get("reported_ebit_margin_pct"))
     for match in _PROFIT_IN_PERCENT.finditer(text):
         if margin is not None and abs(Decimal(match.group(1).rstrip(".")) - margin) <= Decimal("0.5"):
             yield f"“{match.group()}” คืออัตรากำไรจากการดำเนินงาน ไม่ใช่กำไร ให้เรียกให้ถูก"
+
+
+def without_system_words(text: str) -> str:
+    """Names of the system in brackets after the Thai words, which the AI keeps adding whatever it is told."""
+    return _SYSTEM_ASIDE.sub("", text)
 
 
 def uses_missing_dcf(text: str, figures: Mapping[str, Any]) -> Optional[str]:

@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.jobs.ports import JobRepositoryPort
-from core.equity_analytics.narrative_check import hidden_narrative
+from core.equity_analytics.narrative_check import hidden_narrative, without_system_words
 from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import (
     MicroQuantOutput,
@@ -234,8 +234,8 @@ def _write_narrative(
         )
 
         final_output = provisional_output.model_copy()
-        final_output.narrative_analysis = narrative_res.narrative_analysis
-        final_output.base_case_summary = narrative_res.base_case_summary
+        final_output.narrative_analysis = without_system_words(narrative_res.narrative_analysis)
+        final_output.base_case_summary = without_system_words(narrative_res.base_case_summary)
         final_output.narrative_status = "available"
         final_output.error_code = None
 

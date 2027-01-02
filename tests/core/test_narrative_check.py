@@ -1,7 +1,7 @@
 """The text about a stock against the figures it was written from. Every company here is made up."""
 import pytest
 
-from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_weak_points, hidden_narrative
+from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_weak_points, hidden_narrative, without_system_words
 
 FIGURES = {
     "roic_pct": 22.01,
@@ -148,7 +148,7 @@ def test_weak_points_are_named(text, said):
 
 @pytest.mark.parametrize("figures, said, enough", [
     ({"operating_margin_without_one_off_gain": {"value_pct": 17.5}}, "17.5%", "งบมีกำไรครั้งเดียวรวมอยู่"),
-    ({"reverse_dcf_result": {"intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "เป็นหุ้นวัฏจักรที่อัตรากำไรสูงกว่าค่ากลาง"),
+    ({"reverse_dcf_result": {"company_archetype": "cyclical", "intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "เป็นหุ้นวัฏจักรที่อัตรากำไรสูงกว่าค่ากลาง"),
 ])
 def test_what_the_system_changed_in_the_value_has_to_be_told(figures, said, enough):
     found = find_weak_points("บริษัทเติบโตดี", figures)
@@ -167,7 +167,11 @@ def test_a_stop_that_is_broken_is_told_as_broken():
 @pytest.mark.parametrize("text, said", [
     ("ระวังกับดักกำไรสูงสุด (Peak Earnings Trap)", "สูงกว่าปกติแทน"),
     ("กำไรของบริษัทอยู่ที่จุดสูงสุดแล้ว", "สูงกว่าปกติแทน"),
-    ("กำไรตอนนี้สูงกว่าระดับปกติ (Above Usual)", "คำไทย"),
+    ("กำไรตอนนี้อยู่ในระดับ Above Usual", "คำไทย"),
+    ("ระบบพบ Values Disagree ของมูลค่า", "คำไทย"),
+    ("ใช้ค่าความเสี่ยงประเทศแบบ Hardcoded", "คำไทย"),
+    ("มีอัตราส่วนเงินกองทุนต่อสินทรัพย์เสี่ยงที่สะท้อนความมั่นคง", "ไม่มีอยู่ในข้อมูล"),
+    ("อัตราส่วนเงินกองทุนต่อสินทรัพย์เสี่ยงอยู่ที่ 15.2% และไม่มีข้อมูลเงินกองทุนชั้นอื่น", None),
     ("กำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง", "อัตรากำไรจากการดำเนินงาน"),
     ("ราคาอยู่ใน Stage 4 และหลุดแนวรับสำคัญไปแล้ว", "ยังสูงกว่าแนวรับ 95.00"),
     ("อัตรากำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง ราคายังไม่หลุดแนวรับ และจะแย่ลงหากหลุดแนวรับแล้ว", None),
@@ -181,6 +185,30 @@ def test_words_that_say_more_than_the_figures(text, said):
     }
     found = find_weak_points(text, figures)
     assert len(found) == (said is not None) and (said is None or said in found[0]), found
+
+
+@pytest.mark.parametrize("text, left", [
+    ("มูลค่าต่างกัน (Values Disagree) จึงยังสรุปไม่ได้", "มูลค่าต่างกัน จึงยังสรุปไม่ได้"),
+    ("คำแนะนำคือ 'ถือหรือรอ' (HOLD_WAIT) ต่อไป", "คำแนะนำคือ 'ถือหรือรอ' ต่อไป"),
+    ("ความเสี่ยงประเทศแบบคงที่ (Hardcoded Country Risk Premium)", "ความเสี่ยงประเทศแบบคงที่"),
+    ("ส่วนเผื่อความปลอดภัย (Margin of Safety) 17% (ROE 10.9%) (Hold/Wait)", "ส่วนเผื่อความปลอดภัย (Margin of Safety) 17% (ROE 10.9%) (Hold/Wait)"),
+])
+def test_names_of_the_system_in_brackets_are_taken_out(text, left):
+    assert without_system_words(text) == left
+
+
+def test_a_figure_of_the_company_is_no_average_of_its_sector():
+    figures = {"sector_kpis": {"kpis": [{"name": "ROE", "value": 13.3}, {"name": "NIM", "value": None}]}}
+    assert "ของบริษัทนี้เอง" in find_weak_points("ROE ใกล้เคียงกับค่าเฉลี่ยของกลุ่มอุตสาหกรรมที่ 13.3%", figures)[0]
+    assert find_weak_points("ROE 13.3% สูงกว่าค่าเฉลี่ยของกลุ่มที่ 10%", figures) == []
+
+
+def test_only_the_system_may_call_a_stock_cyclical():
+    text = "ธนาคารนี้เป็นหุ้นวัฏจักร กำไรตอนนี้สูงกว่าค่าเฉลี่ย"
+    assert "ระบบไม่มีข้อมูลนั้น" in find_weak_points(text, {"reverse_dcf_result": {"company_archetype": "general"}})[0]
+    assert find_weak_points(text, {"cyclical_business": {"profit_now": "above_usual"}}) == []
+    assert find_weak_points(text, {"reverse_dcf_result": {"company_archetype": "cyclical"}}) == []
+    assert find_weak_points("กำไรขึ้นลงตามวัฏจักรเศรษฐกิจ", {"reverse_dcf_result": {}}) == []
 
 
 def test_an_average_over_the_years_is_worked_out_again():
