@@ -203,6 +203,22 @@ def test_a_figure_of_the_company_is_no_average_of_its_sector():
     assert find_weak_points("ROE 13.3% สูงกว่าค่าเฉลี่ยของกลุ่มที่ 10%", figures) == []
 
 
+@pytest.mark.parametrize("text, is_wrong", [
+    ("Upside 12 เดือนที่ -20.0% เมื่อเทียบกับมูลค่าพื้นฐานที่ 75.00 ดอลลาร์", True),
+    ("มูลค่าพื้นฐานที่ 75.00 ดอลลาร์ คิดเป็น Upside 12 เดือนที่ -20%", True),
+    ("Upside 12 เดือนที่ -20.0% เมื่อเทียบกับราคาเป้าหมายที่ 80.00 ดอลลาร์", False),
+    ("มูลค่า 75.00 ดอลลาร์ และราคาเป้าหมาย 12 เดือนที่ 80.00 ดอลลาร์ ซึ่งให้ Upside -20.0%", False),
+    ("Upside 12 เดือนที่ -20.0% จากราคาปัจจุบัน 100.00 ดอลลาร์ โดยมูลค่าวันนี้คือ 75.00 ดอลลาร์", False),
+    ("ราคาสูงกว่ามูลค่า 25% เมื่อเทียบกับมูลค่าที่ 75.00 ดอลลาร์", False),
+])
+@pytest.mark.parametrize("prefix", ["", "alternative_"])
+def test_the_upside_belongs_to_the_target_in_12_months(text, is_wrong, prefix):
+    value = "alternative_intrinsic_value" if prefix else "intrinsic_value_today"
+    valuation = {f"{prefix}upside_12m_pct": -20.0, value: 75.0, f"{prefix}target_price_12m": 80.0}
+    found = find_weak_points(text, {"reverse_dcf_result": valuation})
+    assert [w for w in found if "ให้แก้ให้ตรงคู่" in w] == found and bool(found) is is_wrong
+
+
 def test_only_the_system_may_call_a_stock_cyclical():
     text = "ธนาคารนี้เป็นหุ้นวัฏจักร กำไรตอนนี้สูงกว่าค่าเฉลี่ย"
     assert "ระบบไม่มีข้อมูลนั้น" in find_weak_points(text, {"reverse_dcf_result": {"company_archetype": "general"}})[0]

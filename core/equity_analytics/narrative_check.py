@@ -113,6 +113,10 @@ _CALLED_A_HIGH = re.compile(r"peak[\s-]*earnings|กับดักกำไร|
 _RAW_STATE = re.compile(r"(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded", re.I)
 _SYSTEM_ASIDE = re.compile(r"\s*\((?=[^()]*(?:(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded|[A-Z]{3,}_[A-Z]))[^()ก-๙0-9]*\)", re.I)
 _OF_THE_SECTOR = re.compile(r"ค่าเฉลี่ย[^\d\n]{0,15}(?:กลุ่ม|อุตสาหกรรม)[^\d\n]{0,40}(\d[\d.]*)\s*%")
+_UPSIDE_THEN_VALUE = re.compile(r"(?P<upside>\d[\d.]*)\s*%[^\d\n]{0,20}(?:เทียบ|จากมูลค่า|from|versus|vs)[^\d\n]{0,50}(?P<value>\d[\d,.]*)", re.I)
+_VALUE_THEN_UPSIDE = re.compile(
+    r"(?P<value>\d[\d,.]*)[^\d\n]{0,40}(?:upside|อัพไซด์)[^\d\n]{0,20}(?:12\s*เดือน)?[^\d\n]{0,20}(?P<upside>\d[\d.]*)\s*%", re.I
+)
 _CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
 _AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)
@@ -200,6 +204,7 @@ def find_weak_points(text: str, figures: Mapping[str, Any]) -> list[str]:
         if price is not None and known and price >= max(known) and next(_claims(_SUPPORT_BROKEN, text, (_DENIED, 20, 0), (_WOULD, 20, 0)), None):
             found.append(f"ข้อความบอกว่าราคาหลุดแนวรับแล้ว แต่ราคา {price:,.2f} ยังสูงกว่าแนวรับ {max(known):,.2f} ให้เขียนว่ายังไม่หลุด")
     found += _wording(text, figures)
+    found += _upside_of_another_value(text, _section(figures, "reverse_dcf_result"))
     insiders = _section(figures, "insider_conviction")
     count, value = (_decimal(insiders.get(key)) or 0 for key in ("unflagged_s_count_90d", "unflagged_s_value_usd"))
     if value >= _LARGE_SALES and not any(
@@ -246,6 +251,22 @@ def _wording(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
     for match in _PROFIT_IN_PERCENT.finditer(text):
         if margin is not None and abs(Decimal(match.group(1).rstrip(".")) - margin) <= Decimal("0.5"):
             yield f"“{match.group()}” คืออัตรากำไรจากการดำเนินงาน ไม่ใช่กำไร ให้เรียกให้ถูก"
+
+
+def _upside_of_another_value(text: str, valuation: Mapping[str, Any]) -> Iterator[str]:
+    """The upside is to the target in 12 months; beside the value of today it belongs to another figure."""
+    for names in (
+        ("upside_12m_pct", "intrinsic_value_today", "target_price_12m"),
+        ("alternative_upside_12m_pct", "alternative_intrinsic_value", "alternative_target_price_12m"),
+    ):
+        upside, today, target = (_decimal(valuation.get(name)) for name in names)
+        if upside is None or today is None or target is None or f"{today:.2f}" == f"{target:.2f}":
+            continue
+        for match in (*_UPSIDE_THEN_VALUE.finditer(text), *_VALUE_THEN_UPSIDE.finditer(text)):
+            said, value = (Decimal(match.group(name).replace(",", "").rstrip(".")) for name in ("upside", "value"))
+            if abs(said - abs(upside)) <= Decimal("0.1") and abs(value - today) <= Decimal("0.01"):
+                yield f"{upside:,}% เทียบกับราคาเป้าหมาย 12 เดือนที่ {target:,.2f} ไม่ใช่มูลค่าวันนี้ที่ {today:,.2f} ให้แก้ให้ตรงคู่"
+                break
 
 
 def without_system_words(text: str) -> str:
