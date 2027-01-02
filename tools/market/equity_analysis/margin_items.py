@@ -131,7 +131,7 @@ def _of_a_full_year(basis: Basis) -> Optional[MarginMetricItem]:
 
 def _of_the_provider(basis: Basis, as_of_date: str) -> Optional[MarginMetricItem]:
     margin = basis.info.get("operatingMargins")
-    if margin is None:
+    if not margin:  # Yahoo writes 0 for a margin it does not know
         return None
     return MarginMetricItem(
         value_pct=round(margin * 100.0, 2),

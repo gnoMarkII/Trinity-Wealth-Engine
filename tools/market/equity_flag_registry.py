@@ -165,6 +165,9 @@ def categorize_equity_flag(flag: str) -> EquityFlagCategory:
     if clean.startswith("one_off_gain_unclear:"):
         return EquityFlagCategory.ISSUE
 
+    if clean.startswith("impossible_figure:"):  # ends with the name of the figure
+        return EquityFlagCategory.ISSUE
+
     if clean.startswith("lends_like_a_bank:"):  # ends with the interest and the counted debt in million
         return EquityFlagCategory.ASSUMPTION
 

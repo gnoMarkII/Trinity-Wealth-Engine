@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from core.equity_analytics.ai_figures import impossible_figures
 from schemas.micro_quant_schemas import QuantSignals
 from tools.market.equity_analysis.basis import Basis
 from tools.market.equity_analysis.earning_power import EarningPower
@@ -59,7 +60,8 @@ def assemble(
         macro_context=around.macro_context,
         management_credibility=around.credibility,
     )
-    signals.data_quality_flags = list(dict.fromkeys([*signals.data_quality_flags, *scorecard_flags]))
+    impossible = [f"impossible_figure:{name}" for name in impossible_figures(signals.model_dump())]
+    signals.data_quality_flags = list(dict.fromkeys([*signals.data_quality_flags, *scorecard_flags, *impossible]))
     return signals
 
 

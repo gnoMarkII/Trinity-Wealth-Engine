@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
-import math
 import threading
 from typing import Any, Dict, Literal, Optional, Tuple
 
@@ -18,6 +17,7 @@ from pydantic import BaseModel
 
 from application.equity.refresh_ports import EquityRefreshPorts
 from application.jobs.ports import JobRepositoryPort
+from core.equity_analytics.ai_figures import is_needed, is_possible, units_told
 from core.equity_analytics.narrative_check import hidden_narrative, without_system_words
 from core.equity_analytics.net_position import net_position
 from schemas.micro_quant_schemas import (
@@ -66,7 +66,9 @@ class EquityRefreshPayload(BaseModel):
 def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> dict[str, Any]:
     """Cleans and sanitizes quantitative signals for LLM prompt ingestion.
 
-    - Replaces NaN, Inf, and -Inf with None
+    - Replaces figures that cannot be true, NaN and Inf among them, with None
+    - Tells the unit of every figure whose name does not say it
+    - Leaves out what the writer does not need, such as the same amount again in cents
     - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
     - Preserves scorecard, thesis falsifiers, and valuation structures
     - Names cash less debt ``net_cash`` or ``net_debt`` instead of leaving it to a minus sign
@@ -80,10 +82,10 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
     else:
         return {}
 
-    def _sanitize(obj: Any) -> Any:
+    def _sanitize(obj: Any, name: str = "") -> Any:
+        if not is_possible(name, obj):
+            return None
         if isinstance(obj, float):
-            if math.isnan(obj) or math.isinf(obj):
-                return None
             return round(obj, 4)
         if isinstance(obj, dict):
             if obj.get("net_cash_debt") is not None:
@@ -92,19 +94,27 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
             if obj.get("margin_delta_per_1pct") is not None or obj.get("macro_yield_shock_100bps_delta") is not None:
                 obj = {"unit_of_every_delta": f"{data.get('currency') or 'currency of the price'} per share, not %", **obj}
             return {
-                k: _sanitize(v)
+                k: _sanitize(v, k)
                 for k, v in obj.items()
-                if k not in ("evidence_snapshot", "sensitivity_matrix", "sensitivity_matrices")
+                if is_needed(k)
             }
         if isinstance(obj, list):
-            return [_sanitize(v) for v in obj]
+            return [_sanitize(v, name) for v in obj]
         return obj
 
     if (data.get("insider_conviction") or {}).get("data_status") == "available" and data.get("smart_money_flags"):
         data["smart_money_flags"] = {
             k: v for k, v in data["smart_money_flags"].items() if k not in ("insider_buy_count_90d", "insider_sell_count_90d")
         }
-    return _sanitize(data)
+    sent = _sanitize(data)
+    forward, reverse = sent.get("dcf_result"), sent.get("reverse_dcf_result")
+    if isinstance(forward, dict) and isinstance(reverse, dict):  # both tell the same checks
+        sent["dcf_result"] = {
+            k: v for k, v in forward.items()
+            if k not in ("sensitivity_summary", "valuation_sanity_audit") or v != reverse.get(k)
+        }
+    units = units_told(sent)
+    return {"units": units, **sent} if units else sent
 
 
 def _leave_without_narrative(output: Any, code: Optional[str], reasons: Any = ()) -> None:

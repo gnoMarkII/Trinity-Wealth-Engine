@@ -74,7 +74,8 @@ def _base_revenue(basis: Basis) -> tuple[float, str]:
 
 
 def _margin(basis: Basis, lasting: Optional[float], revenue_period_type: str) -> Margin:
-    latest, trailing, provider = basis.latest, basis.trailing, basis.info.get("operatingMargins")
+    latest, trailing = basis.latest, basis.trailing
+    provider = basis.info.get("operatingMargins") or None  # Yahoo writes 0 for a margin it does not know
     # Prioritize true SEC GAAP Operating Margin
     if trailing and trailing.operating_income is not None and trailing.total_revenue and trailing.total_revenue > 0:
         pct = round((lasting / trailing.total_revenue) * 100.0, 2)

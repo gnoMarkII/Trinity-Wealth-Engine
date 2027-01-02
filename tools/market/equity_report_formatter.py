@@ -676,6 +676,11 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
             f"มีกำไรครั้งเดียวราว {int(reported):,} ล้านที่ยังไม่ได้หัก มูลค่าอาจสูงเกินจริง",
             f"อยู่ในงวดที่จบ {thai_day(end)} แต่งบไม่มีรายละเอียดพอจะบอกว่าอยู่ในกำไรจากการดำเนินงานเท่าไหร่",
         )
+    if flag.startswith("impossible_figure:"):
+        return (
+            "มีตัวเลขที่เป็นไปไม่ได้ จึงไม่ส่งให้ AI ใช้เขียนบทวิเคราะห์",
+            f"ช่อง {flag.split(':')[1].replace('_', ' ')} อยู่นอกช่วงที่เป็นจริงได้ ตรวจตัวเลขนี้ก่อนใช้ตัดสินใจ",
+        )
     if flag.startswith("lends_like_a_bank:"):
         _, interest, debt = flag.split(":")
         return (
