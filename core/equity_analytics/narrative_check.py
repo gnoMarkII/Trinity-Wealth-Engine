@@ -123,6 +123,26 @@ _MONEY_PER_SHARE = (
     "growth_delta_per_1pct", "margin_delta_per_1pct", "macro_yield_shock_50bps_delta", "macro_yield_shock_100bps_delta",
 )
 _ABOUT_A_CHANGE = re.compile(r"delta|sensitiv|shock|อ่อนไหว|กระทบ|ส่งผล|bps|พันธบัตร|yield|มูลค่า(?:หุ้น)?(?:จะ)?(?:เปลี่ยน|ลดลง|เพิ่มขึ้น)|(?:ทุก|ต่อ)\S{0,4}\s*1(?:\.0+)?\s*%", re.I)
+_LEVELS = (
+    "intrinsic_value_today", "target_price_12m", "mos_entry_price_today", "alternative_intrinsic_value",
+    "alternative_target_price_12m", "buy_zone_min", "buy_zone_max", "sma_50", "sma_200", "key_support_level",
+    "key_resistance_level", "invalidation_stop_loss", "tactical_target_price", "breakout_trigger_price",
+)
+_LEVEL_NAMES = (
+    (re.compile(r"(?:ราคา)?จุดซื้อที่เผื่อ|MOS Entry", re.I), "mos_entry_price_today"),
+    (re.compile(r"มูลค่าที่(?:แท้จริง|เหมาะสม)"), "intrinsic_value_today"),
+)
+_MOVING_AVERAGE = re.compile(r"(?:เส้น)?ค่าเฉลี่ย|SMA", re.I)
+_ZONE = r"\s*(?:โซน(?:เข้า)?(?:ซื้อ|สะสม)|(?:Tactical\s+)?Buy\s*Zone)"
+_IN_ZONE = re.compile(rf"(?:อยู่ใน|เข้าสู่){_ZONE}", re.I)
+_OUTSIDE_ZONE = re.compile(rf"ไม่(?:ได้)?(?:อยู่ใน|เข้าสู่|ถึง){_ZONE}", re.I)
+_SAFETY_ZONE = re.compile(r"\s*(?:ที่(?:เผื่อ|ปลอดภัย)|\(Margin)", re.I)  # the entry with a margin of safety is another price
+_ABOVE = ("สูงกว่า", "เหนือ")
+_PRICE_THEN_SIDE = re.compile(r"(?<!เสื่อม)ราคา(?!เป้าหมาย)(?:ตลาด|หุ้น)?(?:ใน)?(?:ปัจจุบัน|ตอนนี้|วันนี้)?(?:(?!ราคา|แต่|\n)[^\n]){0,45}?(?P<side>สูงกว่า|ต่ำกว่า|เหนือ|ใต้)")
+_LEVEL_THEN_SIDE = re.compile(
+    rf"(?P<level>{_NUMBER})\s*(?:ดอลลาร์|บาท|USD|THB)?(?:ต่อหุ้น)?\s*(?:ซึ่ง|ที่|โดย|และ)?(?:ยัง|ถือว่า|อยู่|คง)*(?P<side>สูงกว่า|ต่ำกว่า|เหนือ|ใต้)ราคา(?:ตลาด|หุ้น|ปัจจุบัน|ตอนนี้)"
+)
+_ONLY_IF = re.compile(r"หาก|ถ้า|เมื่อ|ห้าม|ไม่|ปิด|จน|ล้มเหลว|เงื่อนไข|รอ|ควร|อาจ|จะ|ลดลง|หลุด|อัตรากำไร|margin|กำไร", re.I)
 _CALLED_PROFIT = re.compile(r"(?:กำไรต่อหุ้น|กำไรสุทธิต่อหุ้น|\bEPS\b)(?:(?!มูลค่า|ราคา)[^\d\n]){0,40}$", re.I)
 _CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
@@ -176,6 +196,7 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_labelled(text, figures),
         *_upside_sign(text, figures),
         *_money_as_percent(text, figures),
+        *_price_on_the_wrong_side(text, figures),
         *_unknown_amounts(text, figures, sources),
         *_buy_against_stance(text, figures),
         *_safety_without_value(text, figures),
@@ -457,6 +478,52 @@ def _money_as_percent(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
             continue
         if same and _ABOUT_A_CHANGE.search(_near(text, match, 90, 0)):
             yield f"{abs(number):,}% ที่เขียนเป็นจำนวนเงินต่อหุ้นที่มูลค่าเปลี่ยนไป ไม่ใช่เปอร์เซ็นต์ ให้เขียนเป็นสกุลเงินของหุ้น"
+
+
+def _price_on_the_wrong_side(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    """Above or below: the price against every level the text names, by the number beside it or by its name."""
+    valuation, plan = _section(figures, "reverse_dcf_result"), _section(figures, "tactical_setup")
+    price = next((n for key, place in (
+        ("raw_analysis_price", figures), ("current_price", plan), ("current_stock_price", valuation),
+    ) if (n := _decimal(place.get(key))) is not None), None)
+    if price is None:
+        return
+    levels = {n for place in (valuation, plan) for key in _LEVELS if (n := _decimal(place.get(key))) is not None}
+    for match in _PRICE_THEN_SIDE.finditer(text):
+        before = re.split(r"\n|แต่|โดย|ซึ่ง|อย่างไรก็ตาม|เนื่องจาก|ทั้งนี้", text[max(0, match.start() - 45):match.start()])[-1]
+        claim = before + text[match.start():match.start("side")]
+        if _ONLY_IF.search(claim.replace("จะ", "") if "แม้" in claim else claim):  # "although it is", not "it will be"
+            continue
+        after = re.split(r"\n|สูงกว่า|ต่ำกว่า|แต่|โดย|ขณะ|ซึ่ง|ราคา", text[match.end():match.end() + 110])[0]
+        level = next((n for found in _FIGURE.finditer(after) if (n := _level(found, after, levels)) is not None), None)
+        if level is None:
+            level = next((_decimal({**plan, **valuation}.get(key)) for name, key in _LEVEL_NAMES if name.match(after)), None)
+        named = [_decimal(plan.get(f"sma_{days}")) for days in re.findall(r"\b(50|200)\b", after)] if _MOVING_AVERAGE.match(after) else []
+        for one in named or [level]:
+            yield from _wrong_side(price, one, match.group("side") in _ABOVE)
+    for match in _LEVEL_THEN_SIDE.finditer(text):
+        if (level := _level(match, text, levels, "level")) is not None:
+            yield from _wrong_side(price, level, match.group("side") not in _ABOVE)
+    status, zone = plan.get("pullback_entry_status"), [_decimal(plan.get(key)) for key in ("buy_zone_min", "buy_zone_max")]
+    if status not in ("below_stop", "in_buy_zone", "between_zone_and_target", "at_or_above_target") or None in zone:
+        return
+    is_in = status == "in_buy_zone"
+    for match in _OUTSIDE_ZONE.finditer(text) if is_in else _claims(_IN_ZONE, text, (_DENIED, 20, 0)):
+        if not _SAFETY_ZONE.match(text[match.end():match.end() + 40]):
+            yield f"ราคา {price:,.2f} {'อยู่ใน' if is_in else 'ไม่ได้อยู่ใน'}โซนเข้าซื้อ {zone[0]:,.2f} ถึง {zone[1]:,.2f} แต่ข้อความเขียนตรงข้าม ให้แก้ให้ถูก"
+            break
+
+
+def _level(match: re.Match[str], text: str, levels: Iterable[Decimal], group: int | str = 0) -> Optional[Decimal]:
+    if _PERCENT.match(text[match.end(group):match.end(group) + 5]):
+        return None
+    number, step = _read(match.group(group))
+    return next((level for level in levels if abs(level - number) < step), None) if "." in match.group(group) else None
+
+
+def _wrong_side(price: Decimal, level: Optional[Decimal], is_said_above: bool) -> Iterator[str]:
+    if level is not None and abs(price - level) > Decimal("0.01") and (price > level) != is_said_above:
+        yield f"ราคา {price:,.2f} {'สูง' if price > level else 'ต่ำ'}กว่า {level:,.2f} แต่ข้อความเขียนกลับข้าง ให้แก้ให้ถูก"
 
 
 def _unknown_amounts(text: str, figures: Mapping[str, Any], sources: str) -> Iterator[str]:
