@@ -148,7 +148,7 @@ def test_weak_points_are_named(text, said):
 
 @pytest.mark.parametrize("figures, said, enough", [
     ({"operating_margin_without_one_off_gain": {"value_pct": 17.5}}, "17.5%", "งบมีกำไรครั้งเดียวรวมอยู่"),
-    ({"reverse_dcf_result": {"intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "กำไรอยู่ช่วงสูงสุดของวัฏจักร"),
+    ({"reverse_dcf_result": {"intrinsic_value_at_peak_margin": 212.34}}, "วัฏจักร", "เป็นหุ้นวัฏจักรที่อัตรากำไรสูงกว่าค่ากลาง"),
 ])
 def test_what_the_system_changed_in_the_value_has_to_be_told(figures, said, enough):
     found = find_weak_points("บริษัทเติบโตดี", figures)
@@ -162,6 +162,25 @@ def test_a_stop_that_is_broken_is_told_as_broken():
     assert find_weak_points("ราคาหลุดแนวรับสำคัญที่ 100.00 ดอลลาร์ไปแล้ว", figures) == []
     figures["tactical_setup"]["pullback_entry_status"] = "in_buy_zone"
     assert find_weak_points("สมมติฐานจะล้มเหลวหากราคาหลุดแนวรับ", figures) == []
+
+
+@pytest.mark.parametrize("text, said", [
+    ("ระวังกับดักกำไรสูงสุด (Peak Earnings Trap)", "สูงกว่าปกติแทน"),
+    ("กำไรของบริษัทอยู่ที่จุดสูงสุดแล้ว", "สูงกว่าปกติแทน"),
+    ("กำไรตอนนี้สูงกว่าระดับปกติ (Above Usual)", "คำไทย"),
+    ("กำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง", "อัตรากำไรจากการดำเนินงาน"),
+    ("ราคาอยู่ใน Stage 4 และหลุดแนวรับสำคัญไปแล้ว", "ยังสูงกว่าแนวรับ 95.00"),
+    ("อัตรากำไรปัจจุบันที่ 79.7% สูงกว่าค่ากลาง ราคายังไม่หลุดแนวรับ และจะแย่ลงหากหลุดแนวรับแล้ว", None),
+    ("หากหลุดระดับ 90.00 ดอลลาร์ จะถือว่าหลุดแนวรับสำคัญไปแล้ว", None),
+    ("กำไรตอนนี้สูงกว่าปกติ กำไรเพิ่มขึ้น 12% ราคาลงจากจุดสูงสุด และยังไม่รู้ว่ากำไรถึงจุดสูงสุดหรือยัง", None),
+])
+def test_words_that_say_more_than_the_figures(text, said):
+    figures = {
+        "reverse_dcf_result": {"reported_ebit_margin_pct": 79.69},
+        "tactical_setup": {"pullback_entry_status": "in_buy_zone", "current_price": 98.0, "key_support_level": 95.0, "invalidation_stop_loss": 90.0},
+    }
+    found = find_weak_points(text, figures)
+    assert len(found) == (said is not None) and (said is None or said in found[0]), found
 
 
 def test_an_average_over_the_years_is_worked_out_again():

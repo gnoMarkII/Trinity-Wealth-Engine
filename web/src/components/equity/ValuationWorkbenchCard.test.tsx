@@ -91,7 +91,7 @@ describe('ValuationWorkbenchCard', () => {
   it('shows the value at the peak margin and the margin without a one-off gain only when there are any', () => {
     const margin = { value_pct: 15.5, period_end: '2026-09-30', period_type: 'TTM' as const, definition: 'x' }
     const { rerender } = render(<ValuationWorkbenchCard reverseDcf={mockReverseDcf} dcf={mockDcf} />)
-    expect(screen.queryByText(/จุดสูงสุดตลอดไป/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/เท่าตอนนี้ตลอดไป/)).not.toBeInTheDocument()
     expect(screen.queryByText('Without One-off Gain')).not.toBeInTheDocument()
     rerender(<ValuationWorkbenchCard
       reverseDcf={parts<ReverseDCFResultDTO>({ ...mockReverseDcf, intrinsic_value_at_peak_margin: 212.34 })} dcf={mockDcf}

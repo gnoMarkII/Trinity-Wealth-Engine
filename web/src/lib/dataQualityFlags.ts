@@ -205,13 +205,13 @@ const KNOWN_FLAGS: Record<string, { label: string; subtext?: string; category: F
     category: 'model_methodology',
   },
   'cyclical_peak_margin_normalized:dcf': {
-    label: 'ปรับ Normalized อัตรากำไรช่วงวัฏจักรพีค',
-    subtext: 'ปรับลดอัตรากำไรให้อยู่ในระดับค่าเฉลี่ยวัฏจักรระยะยาว',
+    label: 'คิดมูลค่าจากอัตรากำไรค่ากลาง เพราะตอนนี้สูงกว่าปกติ',
+    subtext: 'ไม่รู้ว่าอัตรากำไรตอนนี้จะอยู่ได้นานแค่ไหน',
     category: 'model_methodology',
   },
   'cyclical_trough_margin_normalized:dcf': {
-    label: 'ปรับ Normalized อัตรากำไรช่วงวัฏจักรต่ำสุด',
-    subtext: 'ปรับเพิ่มอัตรากำไรให้อยู่ในระดับค่าเฉลี่ยวัฏจักรระยะยาว',
+    label: 'คิดมูลค่าจากอัตรากำไรค่ากลาง เพราะตอนนี้ต่ำกว่าปกติ',
+    subtext: 'ไม่รู้ว่าอัตรากำไรจะฟื้นเมื่อไร',
     category: 'model_methodology',
   },
   'high_terminal_value_dependency:dcf': {

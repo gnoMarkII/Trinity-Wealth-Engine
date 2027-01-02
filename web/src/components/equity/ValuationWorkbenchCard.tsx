@@ -527,7 +527,7 @@ export default function ValuationWorkbenchCard({
               </div>
               {reverseDcf.intrinsic_value_at_peak_margin != null && (
                 <div className="flex justify-between gap-3 text-slate-600 border-b border-edge/30 pb-1.5">
-                  <span>ถ้าอัตรากำไรคงอยู่ที่จุดสูงสุดตลอดไป (ไม่ได้ใช้ตัดสิน):</span>
+                  <span>ถ้าอัตรากำไรคงอยู่เท่าตอนนี้ตลอดไป (ไม่ได้ใช้ตัดสิน):</span>
                   <span className="text-slate-500">{currency}{reverseDcf.intrinsic_value_at_peak_margin.toFixed(2)}</span>
                 </div>
               )}

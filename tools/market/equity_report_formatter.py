@@ -579,12 +579,12 @@ DATA_QUALITY_FLAG_TRANSLATIONS: dict[str, tuple[str, str]] = {
         "ต้นทุนทางการเงินต่ำกว่าสมมติฐานการเติบโตระยะยาวในการถอดรหัสราคาตลาด",
     ),
     "cyclical_peak_margin_normalized:dcf": (
-        "ปรับอัตรากำไรจากจุดสูงสุดวัฏจักรเป็นค่าเฉลี่ยกึ่งกลาง",
-        "หุ้นวัฏจักรอยู่ในช่วงกำไรสูงสุด จึงปรับลดอัตรากำไรเข้าหาค่าเฉลี่ย Mid-Cycle เพื่อกันกับดัก Peak Earnings",
+        "คิดมูลค่าหุ้นวัฏจักรจากอัตรากำไรค่ากลาง ไม่ใช่ระดับสูงตอนนี้",
+        "อัตรากำไรตอนนี้สูงกว่าค่ากลางของบริษัทมาก และไม่รู้ว่าจะอยู่ได้นานแค่ไหน",
     ),
     "cyclical_trough_margin_normalized:dcf": (
-        "ปรับอัตรากำไรจากจุดต่ำสุดวัฏจักรเป็นค่าเฉลี่ยกึ่งกลาง",
-        "หุ้นวัฏจักรอยู่ในช่วงกำไรต่ำสุด จึงปรับเพิ่มอัตรากำไรเข้าหาค่าเฉลี่ย Mid-Cycle เพื่อกันกับดัก Trough",
+        "คิดมูลค่าหุ้นวัฏจักรจากอัตรากำไรค่ากลาง ไม่ใช่ระดับต่ำตอนนี้",
+        "อัตรากำไรตอนนี้ต่ำกว่าค่ากลางของบริษัทมาก และไม่รู้ว่าจะฟื้นเมื่อไร",
     ),
     "execution_exception": (
         "เกิดข้อผิดพลาดระหว่างคำนวณโมดูลย่อย",
@@ -864,7 +864,7 @@ def _add_reverse_dcf(q: QuantSignals, currency_label: str, cur: str, lines: List
             f"- **12-Month Target Price:** **{cur}{_fmt(rd.target_price_12m)}** (Upside: {_fmt(rd.upside_12m_pct)}%){actionable_note}",
             f"- **Reverse DCF Verdict:** `{rd.valuation_verdict.upper()}`",
             f"- **Intrinsic Value Today:** {cur}{_fmt(rd.intrinsic_value_today)}",
-            *([f"- **ถ้าอัตรากำไรคงอยู่ที่ระดับสูงสุดตอนนี้ตลอดไป:** {cur}{_fmt(rd.intrinsic_value_at_peak_margin)} (แสดงไว้เทียบ ไม่ได้ใช้ตัดสิน)"]
+            *([f"- **ถ้าอัตรากำไรคงอยู่เท่าตอนนี้ตลอดไป:** {cur}{_fmt(rd.intrinsic_value_at_peak_margin)} (แสดงไว้เทียบ ไม่ได้ใช้ตัดสิน)"]
               if rd.intrinsic_value_at_peak_margin is not None else []),
             f"- **{ebit_label}:** **{_fmt(rd.reported_ebit_margin_pct)}%** ({ebit_meta})",
             *([f"- **Operating Margin ตามงบ รวมกำไรครั้งเดียว:** {_fmt(q.gaap_operating_margin.value_pct)}%"]
