@@ -111,6 +111,7 @@ _CYCLE = re.compile(r"วัฏจักร|cycl", re.I)
 _CALLED_CYCLICAL = re.compile(r"(?:หุ้น|ธุรกิจ|บริษัท)วัฏจักร|cyclical\s+(?:stock|business|company)", re.I)
 _CALLED_A_HIGH = re.compile(r"peak[\s-]*earnings|กับดักกำไร|(?:กำไร|วัฏจักร)(?:(?!ราคา)[^.\n]){0,30}(?:จุดสูงสุด|ช่วงสูงสุด|พีค)", re.I)
 _RAW_STATE = re.compile(r"(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded", re.I)
+_CODE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?::[A-Za-z_]+)?")  # the name of a field or a flag
 _SYSTEM_ASIDE = re.compile(r"\s*\((?=[^()]*(?:(?:above|below|near)[\s_]usual|values?[\s_]disagree|hard-?coded|[A-Z]{3,}_[A-Z]))[^()ก-๙0-9]*\)", re.I)
 _OF_THE_SECTOR = re.compile(r"ค่าเฉลี่ย[^\d\n]{0,15}(?:กลุ่ม|อุตสาหกรรม)[^\d\n]{0,40}(\d[\d.]*)\s*%")
 _UPSIDE_THEN_VALUE = re.compile(r"(?P<upside>\d[\d.]*)\s*%[^\d\n]{0,20}(?:เทียบ|จากมูลค่า|from|versus|vs)[^\d\n]{0,50}(?P<value>\d[\d,.]*)", re.I)
@@ -237,6 +238,8 @@ def _wording(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
     """A high is known only once it has passed, a margin is no profit, and only the system calls a stock cyclical."""
     if match := next(_claims(_CALLED_A_HIGH, text, (_DENIED, 15, 0)), None):
         yield f"“{match.group()}” ฟังเหมือนรู้ว่ากำไรถึงจุดสูงสุดแล้ว ซึ่งยังไม่มีใครรู้ ให้เขียนว่ากำไรหรืออัตรากำไรสูงกว่าปกติแทน"
+    if codes := list(dict.fromkeys(_CODE.findall(without_system_words(text)))):
+        yield f"{', '.join(codes)} เป็นรหัสภายในของระบบ ให้ตัดออกและเขียนความหมายเป็นคำไทย"
     if match := _RAW_STATE.search(without_system_words(text)):
         yield f"“{match.group()}” เป็นคำของระบบ ให้เขียนเป็นคำไทยที่คนทั่วไปเข้าใจ"
     for match in _claims(_CAPITAL, text, (_DENIED, 20, 40)):
