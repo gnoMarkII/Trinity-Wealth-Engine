@@ -15,7 +15,7 @@ ENTRANCES = tuple(MARKET / f"{name}.py" for name in ("equity_quant_tool", "dcf_v
 ORDER = {
     "equity_analysis": (
         "numbers", "inputs", "basis", "scores", "statement_checks", "quality", "earning_power", "valuation", "outlook",
-        "margin_items", "evidence_payloads", "assemble",
+        "margin_items", "evidence_payloads", "possible", "assemble",
     ),
     "reverse_dcf": (
         "inputs", "rates", "base_year", "projection", "scenarios", "implied", "sensitivity", "checks", "other_values", "guards", "result",

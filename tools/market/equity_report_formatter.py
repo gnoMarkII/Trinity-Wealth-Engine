@@ -678,7 +678,7 @@ def _words_of(flag: str) -> Optional[tuple[str, str]]:
         )
     if flag.startswith("impossible_figure:"):
         return (
-            "มีตัวเลขที่เป็นไปไม่ได้ จึงไม่ส่งให้ AI ใช้เขียนบทวิเคราะห์",
+            "มีตัวเลขที่เป็นไปไม่ได้ จึงตัดออกและไม่ส่งให้ AI",
             f"ช่อง {flag.split(':')[1].replace('_', ' ')} อยู่นอกช่วงที่เป็นจริงได้ ตรวจตัวเลขนี้ก่อนใช้ตัดสินใจ",
         )
     if flag.startswith("lends_like_a_bank:"):

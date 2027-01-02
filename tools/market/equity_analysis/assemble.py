@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from core.equity_analytics.ai_figures import impossible_figures
 from schemas.micro_quant_schemas import QuantSignals
 from tools.market.equity_analysis.basis import Basis
 from tools.market.equity_analysis.earning_power import EarningPower
@@ -12,6 +11,7 @@ from tools.market.equity_analysis.inputs import Company, Prices, Surroundings
 from tools.market.equity_analysis.margin_items import margin_items
 from tools.market.equity_analysis.numbers import two_decimals
 from tools.market.equity_analysis.outlook import Outlook
+from tools.market.equity_analysis.possible import take_out_impossible
 from tools.market.equity_analysis.quality import Quality
 from tools.market.equity_analysis.scores import Scores
 from tools.market.equity_analysis.valuation import Value
@@ -48,19 +48,20 @@ def assemble(
         derived_features=derived_features(company, around, quality, value, outlook),
         data_quality_flags=flags,
     )
+    impossible = take_out_impossible(signals)  # before the scorecard, which reads them
     signals.deterministic_scorecard, signals.thesis_falsifiers, scorecard_flags = compute_deterministic_scorecard(
         ticker=company.symbol,
         market=company.market,
         quant_signals=signals,
-        piotroski=quality.piotroski,
-        dcf=value.reverse,
-        guidance=around.guidance,
-        tactical=around.tactical,
-        insider=around.insiders,
+        piotroski=signals.piotroski_breakdown,
+        dcf=signals.reverse_dcf_result,
+        guidance=signals.earnings_guidance_context,
+        tactical=signals.tactical_setup,
+        insider=signals.insider_conviction,
         macro_context=around.macro_context,
         management_credibility=around.credibility,
     )
-    impossible = [f"impossible_figure:{name}" for name in impossible_figures(signals.model_dump())]
+    impossible += take_out_impossible(signals)  # those of the scorecard
     signals.data_quality_flags = list(dict.fromkeys([*signals.data_quality_flags, *scorecard_flags, *impossible]))
     return signals
 

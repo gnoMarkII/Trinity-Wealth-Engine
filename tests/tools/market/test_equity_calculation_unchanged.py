@@ -21,6 +21,7 @@ from tools.market.asset_resolver import AssetClass, ResolvedAsset
 from scripts.equity_replay import (
     NotRecorded, Recording, calculate, differences, outside_swapped, player, recorder, replay,
 )
+from tools.market.equity_analysis import assemble
 from tools.market.financial_autopsy import (
     FinancialAutopsyFetchResult, FinancialAutopsyPeriod, FinancialAutopsySnapshot, OneOffGainItem,
 )
@@ -212,6 +213,15 @@ def test_nothing_changes_by_accident(name, stopped):
     if os.getenv("KEEP_EQUITY_RESULTS") == "1":
         kept.write_text(json.dumps(_nearly(result), ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     assert differences(json.loads(kept.read_text(encoding="utf-8")), _nearly(result)) == []
+
+
+def test_an_impossible_figure_does_not_leave_the_calculation(stopped, monkeypatch):
+    fields = assemble._price_fields
+    monkeypatch.setattr(assemble, "_price_fields", lambda *parts: {**fields(*parts), "mdd_pct": 50.0})
+    company = COMPANIES["ordinary"]
+    result = calculate("EXMP", company.market, company.ask)
+    assert result["mdd_pct"] is None and "impossible_figure:mdd_pct" in result["data_quality_flags"]
+    assert result["volatility_pct"] is not None
 
 
 def test_a_peak_is_valued_at_the_middle(stopped):
