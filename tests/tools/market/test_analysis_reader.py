@@ -13,6 +13,7 @@ from schemas.micro_quant_schemas import MicroQuantOutput, PortfolioHoldingContex
 from tests.analyses import raw_report, raw_signals, report, signals, view
 from tools.hermes_bridge.equity_summary import summarize_signals
 from tools.market.analysis_reader import read_report
+from tools.market.sector_kpi_engine import SectorKPISummary
 from tools.portfolio.adapters.advisory_vault_adapter import EquitySidecarAdapter
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -142,5 +143,6 @@ def test_the_text_checker_asks_only_for_names_the_ai_was_given():
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_Label":
             asked |= {key.value for key in ast.walk(node.args[2]) if isinstance(key, ast.Constant)}
     # The payload names cash less debt by its side, and adds the holding and what a cyclical business needs
-    given = _names(MicroQuantOutput, set()) | _names(PortfolioHoldingContext, set()) | {"net_cash", "net_debt", "cyclical_business", "profit_now"}
+    shapes = (MicroQuantOutput, PortfolioHoldingContext, SectorKPISummary)
+    given = set().union(*(_names(shape, set()) for shape in shapes)) | {"net_cash", "net_debt", "cyclical_business", "profit_now"}
     assert len(asked) > 20 and asked - given == set()
