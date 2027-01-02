@@ -1,6 +1,7 @@
 """The text about a stock against the figures it was written from. Every company here is made up."""
 import pytest
 
+from application.equity.refresh_workflow import sanitize_quant_payload_for_llm
 from core.equity_analytics.narrative_check import MISMATCH_CODE, find_mismatches, find_weak_points, hidden_narrative, without_system_words
 
 FIGURES = {
@@ -217,6 +218,28 @@ def test_the_upside_belongs_to_the_target_in_12_months(text, is_wrong, prefix):
     valuation = {f"{prefix}upside_12m_pct": -20.0, value: 75.0, f"{prefix}target_price_12m": 80.0}
     found = find_weak_points(text, {"reverse_dcf_result": valuation})
     assert [w for w in found if "ให้แก้ให้ตรงคู่" in w] == found and bool(found) is is_wrong
+
+
+@pytest.mark.parametrize("text, is_wrong", [
+    ("หากอัตราผลตอบแทนพันธบัตร 10 ปีขยับขึ้น 100 bps มูลค่าหุ้นจะลดลง 7.25%", True),
+    ("ทุก 1% ของอัตรากำไรส่งผลต่อมูลค่าหุ้นถึง 3.4%", True),
+    ("Margin Delta 3.4 ต่อ 1% ของอัตรากำไร", False),
+    ("หากพันธบัตร 10 ปีขยับขึ้น 100 bps มูลค่าหุ้นจะลดลง 7.25 ดอลลาร์", False),
+    ("อัตราเงินปันผลอยู่ที่ 3.4% ต่อปี", False),
+])
+def test_a_change_of_the_value_is_money_and_no_percent(text, is_wrong):
+    change = {"margin_delta_per_1pct": 3.4, "macro_yield_shock_100bps_delta": -7.25}
+    figures = {"reverse_dcf_result": {"sensitivity_summary": change}, "dividend_yield_pct": 3.4}
+    found = find_mismatches(text, figures)
+    assert [w for w in found if "จำนวนเงินต่อหุ้น" in w] == found and bool(found) is is_wrong
+
+
+def test_the_ai_is_told_the_unit_of_the_changes():
+    sent = sanitize_quant_payload_for_llm({
+        "currency": "THB", "reverse_dcf_result": {"sensitivity_summary": {"margin_delta_per_1pct": 3.4}, "beta": 1.0},
+    })
+    assert sent["reverse_dcf_result"]["sensitivity_summary"]["unit_of_every_delta"] == "THB per share, not %"
+    assert "unit_of_every_delta" not in sent["reverse_dcf_result"]
 
 
 def test_only_the_system_may_call_a_stock_cyclical():

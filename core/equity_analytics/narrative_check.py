@@ -117,6 +117,10 @@ _UPSIDE_THEN_VALUE = re.compile(r"(?P<upside>\d[\d.]*)\s*%[^\d\n]{0,20}(?:เท
 _VALUE_THEN_UPSIDE = re.compile(
     r"(?P<value>\d[\d,.]*)[^\d\n]{0,40}(?:upside|อัพไซด์)[^\d\n]{0,20}(?:12\s*เดือน)?[^\d\n]{0,20}(?P<upside>\d[\d.]*)\s*%", re.I
 )
+_MONEY_PER_SHARE = (
+    "growth_delta_per_1pct", "margin_delta_per_1pct", "macro_yield_shock_50bps_delta", "macro_yield_shock_100bps_delta",
+)
+_ABOUT_A_CHANGE = re.compile(r"delta|sensitiv|shock|อ่อนไหว|กระทบ|ส่งผล|bps|พันธบัตร|yield|(?:ทุก|ต่อ)\S{0,4}\s*1(?:\.0+)?\s*%", re.I)
 _CAPITAL = re.compile(r"(?:อัตราส่วน)?เงินกองทุน(?!สำรอง|รวม)|CET-?1|capital adequacy", re.I)
 _PROFIT_IN_PERCENT = re.compile(r"(?<!อัตรา)กำไร(?:ปัจจุบัน|ตอนนี้|ล่าสุด)?\s*(?:อยู่)?(?:ที่)?\s*(\d[\d.]*)\s*%")
 _AVERAGE = re.compile(r"เฉลี่ย|average|mean", re.I)
@@ -168,6 +172,7 @@ def find_mismatches(text: str, figures: Mapping[str, Any], sources: str = "") ->
         *_cheap_or_dear(text, figures),
         *_labelled(text, figures),
         *_upside_sign(text, figures),
+        *_money_as_percent(text, figures),
         *_unknown_amounts(text, figures, sources),
         *_buy_against_stance(text, figures),
         *_safety_without_value(text, figures),
@@ -431,6 +436,18 @@ def _upside_sign(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
         same_size = [value for value in known if abs(abs(value) - number) < step]
         if same_size and all(value < 0 for value in same_size):
             yield f"ข้อความเขียน Upside เป็นบวก {number:,}% แต่ตัวเลขของระบบคือ {same_size[0]:,}%"
+
+
+def _money_as_percent(text: str, figures: Mapping[str, Any]) -> Iterator[str]:
+    """How much the value of a share moves is money, although the names of the figures speak of 1 %."""
+    known = {abs(value) for value in _values(figures, _MONEY_PER_SHARE)} - {Decimal(0), Decimal(1)}
+    for match in re.finditer(_NUMBER, text):
+        if not _PERCENT.match(text[match.end():match.end() + 5]) or "." not in match.group():
+            continue
+        number, step = _read(match.group())
+        same = [value for value in known if abs(value - abs(number)) < step]
+        if same and _ABOUT_A_CHANGE.search(_near(text, match, 90, 0)):
+            yield f"{abs(number):,}% ที่เขียนเป็นจำนวนเงินต่อหุ้นที่มูลค่าเปลี่ยนไป ไม่ใช่เปอร์เซ็นต์ ให้เขียนเป็นสกุลเงินของหุ้น"
 
 
 def _unknown_amounts(text: str, figures: Mapping[str, Any], sources: str) -> Iterator[str]:

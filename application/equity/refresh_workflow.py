@@ -70,6 +70,7 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
     - Quantizes floats to clean decimals (2-4 decimal places) to prevent 15-decimal token bloat
     - Preserves scorecard, thesis falsifiers, and valuation structures
     - Names cash less debt ``net_cash`` or ``net_debt`` instead of leaving it to a minus sign
+    - Says that the deltas of the value are money per share, which their names do not
     - Leaves out the second count of insider trades, which has no sales under a plan and so says 0 beside 19
     """
     if hasattr(signals, "model_dump"):
@@ -88,6 +89,8 @@ def sanitize_quant_payload_for_llm(signals: QuantSignals | dict[str, Any]) -> di
             if obj.get("net_cash_debt") is not None:
                 name, size = net_position(obj["net_cash_debt"])
                 obj = {name if k == "net_cash_debt" else k: size if k == "net_cash_debt" else v for k, v in obj.items()}
+            if obj.get("margin_delta_per_1pct") is not None or obj.get("macro_yield_shock_100bps_delta") is not None:
+                obj = {"unit_of_every_delta": f"{data.get('currency') or 'currency of the price'} per share, not %", **obj}
             return {
                 k: _sanitize(v)
                 for k, v in obj.items()
